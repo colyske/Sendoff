@@ -252,3 +252,50 @@ legend{font:22px Georgia;padding:0 4px}
 .sleeve:after{right:-110px}.sleeve{padding:20px 24% 18px 16px}
 .hero .actions{flex-wrap:wrap;justify-content:center}.track{gap:7px}
 }
+.petals{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+.petals i{position:absolute;top:-28px;width:13px;height:20px;border-radius:85% 12% 90% 10%;background:linear-gradient(135deg,#fffdf6 25%,#ffe7ba 53%,#fffcf0 65%);box-shadow:1px 2px 4px #71513224;animation:floatPetal 14s linear infinite}
+.petals i:nth-child(3n){width:9px;height:15px;filter:blur(.6px)}
+.petals i:nth-child(2n){animation-direction:normal;left:auto;transform-origin:28px 18px}
+@keyframes floatPetal{0%{transform:translate(-16px,0) rotate(10deg);opacity:0}12%{opacity:.8}32%{transform:translate(39px,26vh) rotate(155deg) rotateY(56deg)}68%{transform:translate(-18px,54vh) rotate(320deg) rotateY(190deg);opacity:.6}100%{transform:translate(36px,88vh) rotate(488deg);opacity:0}}
+.hero img.doves,.land img.doves{animation:soar 13s ease-in-out infinite alternate}
+@keyframes soar{from{transform:translate(-12px,6px) rotate(-4deg)}to{transform:translate(12px,-10px) rotate(3deg)}}
+@media(prefers-reduced-motion:reduce){.petals{display:none}.hero img.doves,.land img.doves{animation:none}}
+dialog.creating{padding:0;width:min(94%,540px);background:#fffdf8}
+.creating>h2{position:absolute;z-index:2;font:600 11px system-ui;text-transform:uppercase;letter-spacing:.16em;color:#fff4d2;top:18px;left:24px}
+.creating>.close{position:absolute;z-index:3;right:12px;top:12px;background:#fffef1ed;color:#23483b}
+.welcomeCreate{position:relative;overflow:hidden;padding:55px 24px 22px;background:linear-gradient(90deg,#13362ff5,#173d36b5 55%,#253c3422),url(/shore.jpg) center 63%/cover;color:white}
+.welcomeCreate .doves{position:absolute;width:26%;right:3%;bottom:4%;height:auto;border:none;box-shadow:none;border-radius:0}
+.welcomeCreate h3{font:italic clamp(23px,6vw,31px) Georgia;max-width:78%;margin:4px 0;color:white}
+.welcomeCreate small{display:none}
+.creating>p,.creating form{margin:16px clamp(16px,5vw,30px)}
+.creating fieldset,.confirmPhone,.milestone{border:1px solid #d8e1d5;background:#f3f6ee;border-radius:18px;padding:15px;min-width:0;margin:24px 0}
+.creating legend,.milestone legend{font:21px Georgia;color:#1f5140;max-width:100%}
+.creating input:not([type=checkbox]){background:white;border:1px solid #cdd8ca;border-radius:12px;min-width:0}
+.creating form>button:last-child{width:100%}
+.milestone .actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.milestone .actions button{font-size:13px;padding:9px 4px;min-height:38px;background:#fff}
+.milestone p,.creating .fine{font-size:14px;line-height:1.5}
+.milestone .estimate{background:#164338;color:#fff6dc}
+.milestone .estimate p{color:#f4edd7;margin-bottom:0}
+.rateRow{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center}
+.rateRow input{min-width:0}
+article.songbook{background:linear-gradient(160deg,#213f3c,#0e2626 65%);border:1px solid #305450;color:#fff6e0;padding:18px;border-radius:20px;font-size:13px;box-shadow:0 10px 22px #19322f17}
+.deck,.mix{display:flex;align-items:center;gap:12px}
+.deck>i{width:54px;height:54px;flex:none;border-radius:50%;background:radial-gradient(circle,#162d2b 4%,#ecc681 5% 23%,transparent 24%),repeating-radial-gradient(circle,#0a1b1b 0 2px,#35504c 3px 4px);border:1px solid #a6ab93;box-shadow:0 3px 12px #0006}
+.deck h2{color:#fffaec;font:italic 24px Georgia;margin:3px 0;letter-spacing:-.03em}
+.deck small,.songbook .track strong{color:#f8d393}
+.mix{justify-content:space-between;margin:13px 0 6px;font-size:12px}
+.songbook .mix button{color:#13312e;background:#edcc90;font-size:12px;min-height:38px;padding:9px 12px}
+.songbook .track{grid-template-columns:22px minmax(0,1fr) auto auto;align-items:center;gap:9px;padding:8px 0;border-color:#ffffff21}
+.songbook .track i{background:none;border:none;font:12px monospace;color:#8fbcaf;min-width:0}
+.songbook .track b{font-size:14px;color:white}
+.songbook .track .fine,.songbook .footnote,.songbook p{font:12px/1.4 system-ui;color:#bbd4ca;margin:0}
+.songbook .footnote{margin-top:12px}
+.songbook .track strong{font:600 12px monospace;white-space:nowrap}
+.songbook .line{background:#ffffff0c;color:#cfedde;border-color:#a4d2be61;min-height:36px;margin:0;padding:6px 9px;font-size:12px}
+.songbook details,.songbook summary{color:#e4ce9c;background:none;font-size:11px;padding:0;border:0;margin:0}
+.songbook .paging{margin:12px 0 0;color:#cfedde}
+@media(max-width:450px){article.songbook{padding:13px}.songbook .track{gap:5px;grid-template-columns:16px minmax(0,1fr) auto auto}.songbook .track strong{font-size:11px}.songbook .track b{font-size:13px}.songbook .track .line{padding:6px}.deck h2{font-size:21px}.deck>i{width:44px;height:44px}}
+.legalPage{width:min(92%,740px);margin:0 auto;padding:26px 0 80px}
+.legalPage h1{font-size:48px}.legalPage h2{font-size:26px;margin-top:30px}
+.legalPage header{padding:12px 0}.legalPage a{font-weight:600}

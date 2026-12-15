@@ -1,4 +1,4 @@
-import {b2cFee,maxTransfer} from '../public/tariff.mjs'
+import {standard,validRates,b2cFee,maxTransfer} from '../public/tariff.mjs'
 import {randomUUID as id,createHash,scrypt} from 'node:crypto'
 const derive=(password,salt)=>new Promise((resolve,reject)=>{
  check(typeof password==='string'&&password.trim().length>=12&&password.length<=128,'Use 12–128 characters for the manager password',400)
@@ -121,17 +121,45 @@ async function platformPage(role,b){
  return data
 }
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
+async function walletSettings(){
+ if(!process.env.SENDOFF_KEY)return {bands:standard,version:1}
+ const [w]=await financeDb('sendoff_wallet?select=msisdn,account_name,bands,version&singleton=eq.true',undefined,'GET')
+ check(w&&validRates(w.bands),'Payment settings unavailable',503)
+ return w
+}
+async function changeControl(a,b){
+ const w=await walletSettings()
+ check(process.env.SENDOFF_KEY&&b.version===w.version&&b.confirm===true,'Refresh your dashboard first.',409)
+ let phone=null,rates=null,evidence
+ if(a==='updateRates'){
+ check(validRates(b.bands),'Check each fee and range. The last range must end at 250,000.',400)
+ rates=b.bands
+ evidence=str(b.source,180,true)
+ check(evidence.length>=3,'Enter the Safaricom notice or source.',400)
+ }else{
+ check(configured()&&b.current===w.msisdn.replace(/^254/,'0'),'Check the current number.',400)
+ check(typeof b.phoneFirst==='string'&&validNumberConfirmation(b.phoneFirst,b.phoneSecond,b.phoneFirst),'The two new numbers must match.',400)
+ phone=b.phoneFirst.slice(1)
+ check(/^254[17]\d{8}$/.test(phone)&&phone!==w.msisdn,'Enter a different Kenyan number.',400)
+ evidence=await verifyRecipient({contact:{name:w.account_name,number:b.phoneFirst}},b)
+ if(evidence==='fallback')return {fallback:true}
+ }
+ const ok=await financeDb('rpc/sendoff_control',{expected:w.version,rates,phone,evidence})
+ check(ok===true,'Refresh the dashboard. A withdrawal may still be pending.',409)
+ return {saved:true}
+}
 async function withdrawFees(b){
  check(configured()&&b.confirm===true&&typeof b.request==='string'&&uuidPattern.test(b.request))
  const amount=money(b.amount)
- check(amount<=250000&&b.fee===b2cFee(amount),'Check the withdrawal amount and fee',400)
- const [wallet]=await financeDb('sendoff_wallet?select=msisdn&singleton=eq.true',undefined,'GET')
+ const wallet=await walletSettings()
+ check(b.version===wallet.version&&amount<=250000&&b.fee===b2cFee(amount,wallet.bands),'Refresh the withdrawal amount and fee',409)
+
  check(wallet&&b.destination==='•••• '+wallet.msisdn.slice(-4),'Refresh the saved destination',409)
  const env={...process.env,SENDOFF_ORIGIN:origin},token=nonce()
  const t={id:b.request,slug:'owner',msisdn:wallet.msisdn,amount_minor:amount*100,shortcode:env.DARAJA_SHORTCODE,command_id:'BusinessPayment'}
  const request=paymentRequest(t,token,env.DARAJA_B2C_SECURITY_CREDENTIAL,env)
  const access=await oauthToken()
- const reserved=await financeDb('rpc/sendoff_reserve',{wid:t.id,kes:amount,proof:hash(token),destination:t.msisdn})
+ const reserved=await financeDb('rpc/sendoff_reserve_checked',{expected:b.version,charge:b.fee,wid:t.id,kes:amount,proof:hash(token),destination:t.msisdn})
  check(reserved===true,'Insufficient available fees, duplicate request or another withdrawal is pending. Refresh withdrawals.',409)
  let result
  try{result=await submitPayment(request,access,{env})}catch{}
@@ -173,7 +201,7 @@ async function refreshSettlement(b,role){
  }
  const t=p.transfers?.find(x=>x.id===b.ref)
  check(t)
- if(t.status==='Paid'&&authorized(p)&&maxTransfer(balance(p)))await wake(slug)
+ if(t.status==='Paid'&&authorized(p))await wake(slug)
  const current=(await db(slug)).payload.transfers.find(x=>x.id===b.ref)
  return {status:current.status}
 }
@@ -184,6 +212,7 @@ async function ownerRequest(a,key,b){
  const staff=payload.staff??=[]
  const role=hash(key)===(process.env.SENDOFF_KEY?hosted:local)?'Owner':staff.find(m=>m.digest===hash(key))?.role
  check(role)
+ if(['updateRates','changeWallet'].includes(a)){check(role==='Owner');return changeControl(a,b)}
  if(a==='withdrawFees'){check(role==='Owner');return withdrawFees(b)}
  if(a==='refreshSettlement')return refreshSettlement(b,role)
  if(a==='checkTariffs'){
@@ -220,9 +249,11 @@ async function ownerRequest(a,key,b){
  if(a!=='setFee')return {token}
  }
  const info={role,revision:a==='setFee'?revision+1:revision,...await platformPage(role,b)}
+ if(role!=='Admin'){const w=await walletSettings();info.bands=w.bands;info.version=w.version}
  if(role==='Admin')return info
  if(role==='Owner'&&process.env.SENDOFF_KEY){
  const record=await db('system_tariffs')
+ if(['Fees','Withdrawals'].includes(b.section))info.controlLog=await financeDb('sendoff_control_log?select=*&order=version.desc&limit=20',undefined,'GET')
  if(record)info.tariffs={audit:record.payload.audit,at:record.payload.at,states:record.payload.observations.map(x=>x.state)}
  }
  return {...info,staff:membersView(staff),bps:payload.bps,changes:payload.changes,accessLog:payload.accessLog||[]}
@@ -348,9 +379,9 @@ async function wake(slug){
  try{
  const {payload:p,revision}=await db(slug)
  if(!authorized(p)||balance(p)<100*(p.milestone||10)||p.transfers?.some(t=>t.status!=='Paid'))return
- const amount=maxTransfer(balance(p))
+ const settings=await walletSettings(),amount=maxTransfer(balance(p),10,settings.bands)
  if(amount<1)return
- await dispatch(slug,p,revision,{amount,recipient:p.recipient},true)
+ await dispatch(slug,p,revision,{amount,recipient:p.recipient},true,settings)
  return
  }catch(error){
  // Re-read after a race or pre-dispatch failure. A persisted claim blocks
@@ -371,7 +402,7 @@ async function auditCharges(){
  }
  for(const t of p.transfers||[])if(t.status==='Paid'){
  stats.payouts++
- if((t.costMinor??0)!==100*b2cFee(t.amount_minor/100))stats.exceptions++
+ if((t.costMinor??0)!==100*b2cFee(t.amount_minor/100,t.bands))stats.exceptions++
  }
  }
  if(rows.length<25)return stats
@@ -464,6 +495,17 @@ async function reconcile(slug,row,trigger=true){
  if(trigger&&payment==='Confirmed')await wake(slug)
  return {payment}
 }
+async function enableTreasurer(p,b){
+ if(!configured()){check(!process.env.SENDOFF_KEY,'M-Pesa is temporarily unavailable. Try again later.',503);return true}
+ check(!p.paymentHold&&!p.testCompleted,'M-Pesa has been paused for this page.',409)
+ const verification=await verifyRecipient(p,b)
+ if(verification==='fallback')return false
+ p.approved=p.recipient
+ p.verification=verification
+ p.automatic={recipient:p.recipient,number:p.contact.number,verification,shortcode:process.env.DARAJA_SHORTCODE,at:now()}
+ p.audit.at(-1).verification=verification
+ return true
+}
 async function verifyRecipient(p,b){
  let match
  try{
@@ -477,8 +519,9 @@ async function verifyRecipient(p,b){
  check(match.verified&&match.nameMatches,'Registered name mismatch. Correct the treasurer details.',409)
  return 'provider'
 }
-async function dispatch(slug,p,revision,b,automatic=false){
- const amount=maxTransfer(balance(p))
+async function dispatch(slug,p,revision,b,automatic=false,settings){
+ const {bands,version}=settings||await walletSettings()
+ const amount=maxTransfer(balance(p),10,bands)
  check(enabled(p)&&b.recipient===p.recipient&&amount>0&&amount===b.amount,'Check recipient and available amount',409)
  check(!(p.transfers||[]).some(t=>t.status!=='Paid'),'Reconcile the last transfer first',409)
  let verification
@@ -502,7 +545,7 @@ async function dispatch(slug,p,revision,b,automatic=false){
  if(verification==='fallback')return {fallback:true}
  }
  const env={...process.env,SENDOFF_ORIGIN:origin},token=nonce()
- const t={costMinor:100*b2cFee(amount),automatic,verification,id:id(),slug,recipient:p.recipient,msisdn:p.contact.number.slice(1),amount_minor:amount*100,
+ const t={bands,version,costMinor:100*b2cFee(amount,bands),automatic,verification,id:id(),slug,recipient:p.recipient,msisdn:p.contact.number.slice(1),amount_minor:amount*100,
  shortcode:env.DARAJA_SHORTCODE,command_id:'BusinessPayment',at:now(),status:'Sending',digest:hash(token)}
  const request=paymentRequest(t,token,env.DARAJA_B2C_SECURITY_CREDENTIAL,env)
  const access=await oauthToken()
@@ -554,7 +597,8 @@ export default async function handler(req,res){
  check(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json'))
  if(req.query?.kind)return res.json(await callback(req.query,req.body))
  const {action:a,slug:requested,key,...b}=req.body
- if(['owner','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs'].includes(a))return res.json(await ownerRequest(a,key,b))
+ if(a==='rates')return res.json({bands:(await walletSettings()).bands})
+ if(['changeWallet','updateRates','owner','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs'].includes(a))return res.json(await ownerRequest(a,key,b))
  const slug=['jasper','jasperotienoouma','danielotienoouma'].includes(requested)?'daniel':requested
  check(typeof slug==='string'&&isSubdomainSlug(slug),'Use 3–63 lowercase letters, digits or hyphens',400)
  if(a==='providerCheck'){check(isOwner(key)&&configured());await oauthToken();return res.json({authenticated:true})}
@@ -582,6 +626,7 @@ export default async function handler(req,res){
  draft.milestone=milestone(b.milestone??10)
  draft.open=true
  draft.goals.push({id:id(),name:'Funeral expenses',target:money(b.target||250000)})
+ if(!await enableTreasurer(draft,b))return res.json({fallback:true})
  await db(slug,0,draft)
  setSession(token);return res.json({})
  }
@@ -622,6 +667,7 @@ export default async function handler(req,res){
  check(authorized(p))
  delete p.automatic
  }else if(a==='approveAccount'){
+ delete p.paymentHold
  const verification=await verifyRecipient(p,b)
  if(verification==='fallback')return res.json({fallback:true})
  p.verification=verification
@@ -630,7 +676,7 @@ export default async function handler(req,res){
  check(b.transferCount===(p.transfers||[]).length&&b.balance===balance(p),'Balance changed. Refresh before enabling automatic payments.',409)
  p.automatic={recipient:p.recipient,number:p.contact.number,verification,shortcode:process.env.DARAJA_SHORTCODE,at:now()}
  }else delete p.automatic
- }else{delete p.approved;delete p.automatic}
+ }else{p.paymentHold=true;delete p.approved;delete p.automatic}
  p.audit.push({actor:'Platform verification',at:now(),from:p.recipient,to:a==='manualOnly'?'Manual payouts':a==='approveAccount'?p.verification+(p.automatic?' · automatic payouts':' · manual payouts'):'Paused'})
  await db(slug,revision,p)
  if(p.automatic)await wake(slug)
@@ -653,7 +699,8 @@ export default async function handler(req,res){
  }
  if(slug==='daniel'){
  // Demo bids contribute directly to the funeral fund.
- for(const [song,amount,publicName,dedication] of [['Amazing Grace',7500,'Choir & friends','For all those Sunday mornings.'],['Mungu Atukuzwe',4800,'Lakeview neighbours','We still hear you singing in the boat.']])p.ledger.push({id:id(),goal:p.goals[0].id,artist:song==='Amazing Grace'?'Traditional':'St. Mark’s Choir',song,amount,publicName,dedication,status:'Confirmed',event:'sample-'+song})
+ for(const [song,amount,publicName,dedication,artist] of [['Amazing Grace',7500,'Choir & friends','For all those Sunday mornings.'],['Mungu Atukuzwe',4800,'Lakeview neighbours','We still hear you singing in the boat.'],['Malaika',3500,'Auntie Rose','For our evenings on the veranda.','Fadhili William'],['Kuliko Jana',2800,'The cousins','','Sauti Sol'],['Kisumu 100',2500,'Dunga friends','','Suzanna Owiyo'],['It Is Well',1700,'Grace','','Traditional'],['Daima',1500,'Nairobi neighbours','','Eric Wainaina'],['Stand by Me',950,'Ken','','Ben E. King'],['What a Wonderful World',800,'Auma family','','Louis Armstrong']])p.ledger.push({id:id(),goal:p.goals[0].id,artist:artist||(song==='Amazing Grace'?'Traditional':'St. Mark’s Choir'),song,amount,publicName,dedication,status:'Confirmed',event:'sample-'+song})
+ for(const [id,name,unit,unitName,target,description,amount] of [['mile','Nairobi to Kisumu',100,'kilometre',35000,'Sponsor a kilometre of the journey home. Invite a friend to cover the next stretch.',12800],['years','A light for every year',250,'year',19500,'Choose a year you spent together. Help light 78 candles for Jasper’s 78 years.',6250]]){p.goals.push({id,name,unit,unitName,target,description});p.ledger.push({id:id+'-gift',goal:id,amount,publicName:'Family friends',status:'Confirmed',event:'sample-'+id})}
  for(const g of [{id:'circle',name:'Friends of Dunga',target:50000,unit:500,unitName:'friend',description:'100 friends giving KSh 500 each can cover the family’s travel costs.'},{id:'meal',name:'Share a meal',unitName:'meal',target:30000,unit:300,description:'Sponsor lunch for guests coming to the service.'}])if(!p.goals.some(x=>x.id===g.id))p.goals.push(g)
  }
  const deadline=effective(p), closed=!!deadline&&Date.now()>=Date.parse(deadline+'+03:00')
@@ -700,11 +747,11 @@ export default async function handler(req,res){
  if(a==='manage'){
  check(manager||legacy)
  const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,...view}=p
- return res.json({...view,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
+ return res.json({...view,bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
  }
  if(a==='releaseBalance'){
  check(manager&&authorized(p))
- check(b.transferCount===(p.transfers||[]).length&&b.recipient===p.recipient&&b.amount===maxTransfer(balance(p)),'Balance changed. Refresh before releasing.',409)
+ check(b.transferCount===(p.transfers||[]).length&&b.recipient===p.recipient,'Balance changed. Refresh before releasing.',409)
  return res.json(await dispatch(slug,p,revision,b,true))
  }
  if(a==='ledger'){check(manager||legacy);
@@ -759,8 +806,9 @@ export default async function handler(req,res){
  case 'milestone':p.milestone=milestone(b.milestone);break
  case 'deadline':p.deadline=kenyaTime(b.deadline);break
  case 'treasurer':
- check(!balance(p)&&!p.ledger.some(pending)&&!p.transfers?.some(t=>t.status!=='Paid'),'Reconcile outstanding funds before changing treasurer',409)
+ check((!balance(p)||(!p.approved&&p.contact?.number==='+'+phoneNumber(b.phone)&&p.contact?.name===b.treasurerName))&&!p.ledger.some(pending)&&!p.transfers?.some(t=>t.status!=='Paid'),'Reconcile outstanding funds before changing treasurer',409)
  assignTreasurer(p,b);delete p.approved;delete p.verification;delete p.automatic
+ if(!await enableTreasurer(p,b))return res.json({fallback:true})
  for(const r of p.ledger)if(r.status==='Pledged')r.recipient=p.recipient
  break
  case 'event':addEvent(p,b);break
@@ -788,7 +836,7 @@ export default async function handler(req,res){
  }
  }
  await db(slug,revision,p)
- if(a==='milestone'&&authorized(p))await wake(slug)
+ if(['milestone','treasurer'].includes(a)&&authorized(p))await wake(slug)
  res.json(result)
  }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Unable to process request'})}
 }

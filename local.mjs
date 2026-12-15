@@ -39,7 +39,8 @@ const server=createServer(async(req,res)=>{
  const type={'/doves.svg':'image/svg+xml','/tariff.mjs':'text/javascript','/app.js':'text/javascript','/style.css':'text/css','/lake.svg':'image/svg+xml','/shore.jpg':'image/jpeg','/daniel.jpg':'image/jpeg'}[req.url]
  if(type&&!existsSync('public'+req.url)){res.writeHead(404);return res.end()}
  res.setHeader('Content-Type',type||'text/html')
- res.end(readFileSync('public'+(type?req.url:'/index.html')))
+ const legal=['/terms','/privacy'].includes(req.url)
+ res.end(readFileSync('public'+(type?req.url:legal?req.url+'.html':'/index.html')))
 })
 const port=Number(process.env.SENDOFF_PORT)||4195
 server.listen(port,'127.0.0.1',()=>console.log('http://127.0.0.1:'+port)).unref()

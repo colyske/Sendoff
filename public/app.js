@@ -1,4 +1,7 @@
-import {maxTransfer,b2cFee} from './tariff.mjs'
+import {maxTransfer as transfer,b2cFee as fee,standard,validRates} from './tariff.mjs'
+let activeBands=standard
+const currentBands=()=>p?.bands||activeBands
+const maxTransfer=(n,min=10)=>transfer(n,min,currentBands()),b2cFee=n=>fee(n,currentBands())
 const $=s=>document.querySelector(s), main=$('main'), dialog=$('dialog'), tools=$('#tools')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const cash=n=>'KSh '+n.toLocaleString('en-KE')
@@ -31,9 +34,10 @@ const btn=(a,t,c='')=>`<button type=button class="${c}" data-a="${a}">${t}</butt
 const input=(k,l,v='',type='text',extra='')=>`<label>${l}<input name="${k}" type="${type}" value="${esc(v)}" ${extra}></label>`
 const area=(k,l,v='',extra='')=>`<label>${l}<textarea name="${k}" ${extra}>${esc(v)}</textarea></label>`
 const form=(a,body,t)=>`<form id="${a}">${body}<button class=solid>${t}</button></form>`
-function modal(title,body){dialog.innerHTML=btn('close','×','close')+`<h2>${title}</h2>`+body;if(!dialog.open)dialog.showModal();dialog.scrollTop=0}
+function modal(title,body){dialog.classList.toggle('creating',title==='Create a memorial');dialog.innerHTML=btn('close','×','close')+`<h2>${title}</h2>`+body;if(!dialog.open)dialog.showModal();dialog.scrollTop=0}
 const note='<small class=demo>Demo</small>'
-const doves='<img class=doves src="/doves.svg" alt="">'
+const doves='<img class=doves src="/doves.svg" alt=""><span aria-hidden="true" class="petals">'+Array.from({length:12},(_,i)=>'<i style="left:'+((i*31+5)%98)+'%;animation-delay:-'+(i*3.72)+'s;animation-duration:'+(12+i%5*2)+'s"></i>').join('')+'</span>'
+const legal='<a target="_blank" rel="noopener" href="/terms">Terms</a> · <a target="_blank" rel="noopener" href="/privacy">Privacy</a>'
 const draftFields=['name','address','years','location','deadline','burialAt','target','milestone']
 function savedDraft(){try{return JSON.parse(sessionStorage.sendoffDraft||'{}')}catch{return {}}}
 function remember(f){
@@ -48,6 +52,15 @@ const block=(t,v)=>v?`<h3>${t}</h3><p>${esc(v)}</p>`:''
 const prompt=['What did they always say?','What did they teach you?','What will you miss most?']
 const icons=['M3 10L12 3L21 10V21H15V14H9V21H3Z','M4 5H20V21H4ZM8 3V7M16 3V7M4 10H20','M12 21L3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z','M3 4H21V17H10L4 21V17H3Z M8 9H16M8 13H13','M4 4H20V20H4ZM8 9H16M8 13H16']
 const icon=i=>`<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>`
+function confirmPhone(f){
+ const section=document.createElement('fieldset')
+ section.className='confirmPhone'
+ section.innerHTML='<legend>Check the number twice</legend><p>Safaricom couldn’t check the registered name. Please confirm the number with the treasurer first.</p>'+input('phoneFirst','Start with +254','','tel','required autocomplete=off placeholder="+2547…"')+input('phoneSecond','Repeat starting with 07 or 01','','tel','required autocomplete=off placeholder="07… or 01…"')+'<label class=check><input name=riskAccepted type=checkbox required>I accept that a wrong number could send the family’s money to someone else.</label>'
+ f.querySelector('.confirmPhone')?.remove()
+ f.lastElementChild.before(section)
+ section.scrollIntoView({block:'center'})
+ section.querySelector('input').focus({preventScroll:true})
+}
 
 const arrow=' <span aria-hidden="true">→</span>'
 const svg=(d,size=20)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
@@ -83,7 +96,7 @@ function home(){
  ['How does giving work?','Fundraising starts with a funeral fund. Gold shows public pledges. Green is reserved for confirmed payments. Contributors can hide their names. M-Pesa opens after treasurer verification.'],
  ['Can we keep the memorial after the funeral?','Yes. Stop fundraising and hide the programme when you are ready. The story, photographs and family-approved tributes stay at the same address.']
  ].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div>
- <footer class=container>Sendoff · Kenya <a href="${showcase}">Explore Jasper’s memorial →</a></footer>`
+ <footer class=container>Sendoff · Kenya · ${legal} · <a href="${showcase}">Explore Jasper’s memorial →</a></footer>`
  if(['#how','#faq'].includes(location.hash))$(location.hash).scrollIntoView()
 }
 const local=location.hostname==='127.0.0.1'||location.hostname==='localhost'
@@ -93,18 +106,19 @@ function shareBody(){
 function milestoneEstimate(value){
  const n=number(value)
  if(!Number.isSafeInteger(n)||n<10||n>250000)return 'Choose KSh 10 to KSh 250,000.'
- const send=maxTransfer(n*100),cost=b2cFee(send),carry=n-send-cost
- const runs=Math.floor(n/1000),remainder=n%1000
- const split=runs*5+(remainder>=10?b2cFee(maxTransfer(remainder*100)):0)
- const tip=runs>=2&&split>cost?`Save ${cash(split-cost)} compared with sending each KSh 1,000 balance separately${remainder?' and the remainder':''}.`:'Five KSh 1,000 balances cost KSh 25 separately. At KSh 5,000 the cost is KSh 9, saving KSh 16.'
- return `<b>At ${cash(n)} available</b><br>Treasurer receives ${cash(send)} · M-Pesa costs ${cash(cost)}${carry?' · '+cash(carry)+' carries forward':''}.<p>${tip}</p>`
+ const send=maxTransfer(n*100),cost=send?b2cFee(send):0,carry=n-send-cost
+ if(!send)return 'Choose a higher amount to cover the M-Pesa fee.'
+ const base=maxTransfer(100000),batch=maxTransfer(500000),saving=base&&batch?5*b2cFee(base)-b2cFee(batch):0
+ const tip=saving>0?`Five separate KSh 1,000 payouts cost ${cash(5*b2cFee(base))} in fees. Waiting for KSh 5,000 costs ${cash(b2cFee(batch))}. You save ${cash(saving)}.`:'Waiting for a larger amount can mean fewer fees.'
+ return `<b>At ${cash(n)}</b><br>Treasurer gets ${cash(send)} · Fee ${cash(cost)}${carry?'<br>'+cash(carry)+' stays for next time.':''}<p>${tip}</p>`
 }
 function milestoneFields(n){
- return `<fieldset><legend>Automatic payout milestone</legend><p>Choose when to send the available balance after platform fees. This does not change your fundraising target.</p>
- ${amount('milestone','Available balance (KSh)',n)}
- <div class=actions>${[10,1000,5000,10000].map(x=>btn('pickMilestone:'+x,x===10?'As soon as possible':cash(x),'line')).join('')}</div>
+ const [limit,first]=currentBands()[0]
+ return `<fieldset class=milestone><legend>When should we send the money?</legend><p>We send money to the treasurer when you reach this amount.</p><p>${first===0&&currentBands()[1]?.[1]>0?'M-Pesa sends up to '+cash(limit)+' free. From '+cash(limit+1)+', there’s a fee each time.':'M-Pesa charges depend on the amount sent.'} Bigger payouts can save money by reducing the number of transfers.</p>
+ ${amount('milestone','Send when we have (KSh)',n)}
+ <div class=actions>${[10,1000,5000,10000].map(x=>btn('pickMilestone:'+x,x===10?'KSh 10 · ASAP':cash(x),'line')).join('')}</div>
  <div class=estimate aria-live=polite>${milestoneEstimate(n)}</div>
- <p class=fine>We suggest KSh 5,000 if expenses can wait. Larger batches can reduce charges but may take longer. KSh 10 sends funds as soon as eligible. You can release eligible funds early.</p></fieldset>`
+ <p class=fine>Choose KSh 10 for quick access, or KSh 5,000 if you can wait. You can ask for the money earlier.</p></fieldset>`
 }
 function releasePanel(){
  const amount=maxTransfer(p.availableMinor)
@@ -112,8 +126,9 @@ function releasePanel(){
 }
 function setup(){
  if(label)return location.assign(base+'/#create')
- modal('Create a memorial',`<p>Your progress stays in this tab. For privacy, re-enter the treasurer’s details, approval and password when you return.</p>`+form('create',input('name','Full name of the deceased','','text','required maxlength=90 placeholder="e.g. Grace Wanjiku"')+input('address','Name for the memorial link','','text','pattern="[a-z0-9\\-]{3,63}" required placeholder="gracewanjiku"')+'<div id=addressHelp class=fine>Choose a short name for your link.</div><details><summary>Pledge deadline, burial time & fund details</summary>'+input('years','Life dates','','text','placeholder="1950 – 2026"')+input('location','Town or county')+input('deadline','Pledge deadline in Kenya (optional)','','datetime-local')+'<p class=fine>Defaults to 24 hours before burial. </p>'+input('burialAt','Burial date and time in Kenya (optional)','','datetime-local')+amount('target','Funeral fund target (KSh)',250000,false)+'</details>'+treasurerFields()+milestoneFields(10)+input('password','Website Manager password','','password','required minlength=12 maxlength=128 autocomplete=new-password')+'<p class=fine>Fundraising is on by default. You can edit the target or turn fundraising off. Save your link name and password securely. Use at least 12 characters. Password recovery is not available yet. Pledges open before treasurer verification.</p>','Create draft'))
+ modal('Create a memorial',`<div class=welcomeCreate>${doves}<small>For someone you love</small><h3>Start with their name.</h3></div><p class=fine>Come back in this tab to continue. We only remember memorial details and amounts.</p>`+form('create',input('name','Full name of the deceased','','text','required maxlength=90 placeholder="e.g. Grace Wanjiku"')+input('address','Name for the memorial link','','text','pattern="[a-z0-9\\-]{3,63}" required placeholder="gracewanjiku"')+'<div id=addressHelp class=fine>Choose a short name for your link.</div><details><summary>Pledge deadline, burial time & fund details</summary>'+input('years','Life dates','','text','placeholder="1950 – 2026"')+input('location','Town or county')+input('deadline','Pledge deadline in Kenya (optional)','','datetime-local')+'<p class=fine>Defaults to 24 hours before burial. </p>'+input('burialAt','Burial date and time in Kenya (optional)','','datetime-local')+amount('target','Funeral fund target (KSh)',250000,false)+'</details>'+treasurerFields()+milestoneFields(10)+input('password','Website Manager password','','password','required minlength=12 maxlength=128 autocomplete=new-password')+'<p class=fine>Use at least 12 characters. Keep your link name and password safe. Password recovery is not available.</p><p class=fine>By creating a draft, you agree to our '+legal+'.</p>','Create draft'))
  const f=$('#create'),saved=savedDraft()
+ api('rates').then(({bands})=>{if(validRates(bands)&&f.isConnected){activeBands=bands;f.querySelector('.milestone').outerHTML=milestoneFields(number(f.elements.milestone.value))}}).catch(()=>{if(f.isConnected)f.querySelector('.estimate').textContent='Current fees unavailable. Please check again later.'})
  for(const k of draftFields)if(typeof saved[k]==='string')f.elements[k].value=saved[k]
  if(saved.address){f.elements.address.dataset.manual='1';$('#addressHelp').textContent=saved.address+'.sendoff.site'}
  f.querySelector('.estimate').innerHTML=milestoneEstimate(f.elements.milestone.value)
@@ -122,7 +137,7 @@ function setup(){
 }
 function account(){
  if(label)return location.assign(base+'/m/'+slug+'#manager')
- modal('Website Manager',form('login',input('address','Memorial link name',location.pathname==='/'?'':slug,'text','required placeholder="gracewanjiku" autocomplete=username')+input('password','Password','','password','required autocomplete=current-password'),'Sign in'))
+ modal('Website Manager',form('login',input('address','Link name or subdomain',location.pathname==='/'?'':slug,'text','required placeholder="gracewanjiku" autocomplete=username')+input('password','Password','','password','required autocomplete=current-password'),'Sign in'))
 }
 const amount=(k,l,v,required=true)=>input(k,l,v?Number(v).toLocaleString('en-KE'):'','text',`inputmode=numeric data-money ${required?'required':''} placeholder="0"`)
 const number=x=>Number(String(x).replaceAll(',',''))
@@ -165,10 +180,10 @@ function songbook(q,edit=false){
  const total=q.songTotal??songs.reduce((n,s)=>n+s.amount,0)
  const list=paged('playlist',songs,s=>{
  const i=songs.indexOf(s)
- return `<div class=track><i>${i+1}</i><div><b>${esc(s.title)}</b><div class=fine>${esc(s.artist)} · ${s.bids} bid${s.bids===1?'':'s'}</div>${s.dedication?`<p>“${esc(s.dedication)}” — ${esc(s.by)}</p>`:''}</div><div><strong>${cash(s.amount)}</strong>${can?btn('bid:'+i,'Enter a bid','line'):''}</div></div>`
+ return `<div class=track><i>${String(i+1).padStart(2,'0')}</i><div><b>${esc(s.title)}</b><div class=fine>${esc(s.artist)} · ${s.bids} bid${s.bids===1?'':'s'}</div>${s.dedication?`<details><summary>Dedication</summary><p>“${esc(s.dedication)}” — ${esc(s.by)}</p></details>`:''}</div><strong>${cash(s.amount)}</strong>${can?btn('bid:'+i,'+ Bid','line'):''}</div>`
  },5)
  const review=edit&&q.requests?.length?'<details><summary>Review dedications</summary>'+paged('dedications',q.requests,r=>'<p>'+esc(r.song)+' · '+esc(r.dedication)+'</p>'+btn('hideSong:'+r.id+':'+(r.hiddenSong?'show':'hide'),r.hiddenSong?'Restore':'Hide entry','line'))+'</details>':''
- return `<article class=songbook id=playlist><div class=sleeve><small>♫ &nbsp; The playlist</small><h2>Songs we remember</h2><p>${cash(total)} from song bids</p></div><p>What song brings ${esc(q.name.split(' ')[0])} to mind? Request one or back a favourite. Every confirmed bid helps the funeral fund and moves the song up the list.</p>${can?btn('bid','＋ Request a song','solid'):!edit&&!preview?'<p class=fine>Song bids need active M-Pesa collections.</p>':''}${list}${review}</article>`
+ return `<article class=songbook id=playlist><div class=deck><i aria-hidden=true></i><div><small>♫ &nbsp; Playlist · ${songs.length} songs</small><h2>Songs we remember</h2></div></div><div class=mix><b>${cash(total)} raised</b>${can?btn('bid','＋ Request song','solid'):!edit&&!preview?'<p class=fine>Song bids need active M-Pesa collections.</p>':''}</div>${list}${review}<p class=footnote>Choose a song or back a favourite. Paid bids move songs up the list and help the funeral fund.</p></article>`
 }
 function bid(index){
  if(!p.example&&!p.live)return
@@ -202,7 +217,7 @@ function give(id,e,pay=p.live){
  const g=p.goals.find(g=>g.id===id)
  modal(esc(p.goals.find(g=>g.id===id).name),(p.live&&!pledgeClosed()?btn((pay?'promise:':'pay:')+id+':'+(e?.id||''),pay?'Make a pledge instead':'Pay now with M-Pesa','line'):'')+form('give',`<input type=hidden name=goal value="${id}"><input type=hidden name=gathering value="${e?.id||''}">${e?`<p>${esc(e.title)}</p>`:units(g)}<div class=actions>${(g.unit?[g.unit,g.unit*2,g.unit*5]:[500,1000,2500]).map(x=>btn('preset:'+x,cash(x),'line')).join('')}</div>`+amount('amount','Amount (KSh)')+(pay?payFields():'<p>This records a pledge only. No payment will be taken.</p>')+input('donor','Your name','','text','required maxlength=60')+'<label class=check><input type=checkbox name=hide> Hide my name</label><div id=privacy class=fine>Your name and amount will appear on this memorial '+(pay?'once confirmed.':'as a pledge.')+'</div>'+input('note','Private reference (optional)','','text','maxlength=60'),pay?'Request M-Pesa prompt':'Record pledge'))
 }
-const payFields=()=>input('phone','M-Pesa number','','tel','required maxlength=25 autocomplete=tel')+'<p>Sendoff retains '+percent(p.bps)+' of the amount paid. M-Pesa transfer charges are deducted from the family balance. Your Paybill charges may apply separately. Enter your PIN only in M-Pesa.</p>'
+const payFields=()=>input('phone','M-Pesa number','','tel','required maxlength=25 autocomplete=tel')+'<p>Sendoff fee · '+percent(p.bps)+'. M-Pesa charges may apply. Only enter your PIN on your phone.</p>'
 const pledgeKey=t=>'pledge:'+slug+':'+t
 async function track(ref,request){
  modal('M-Pesa payment','<p>Check your phone for the M-Pesa prompt. Only a verified payment will appear as received.</p>'+btn('check:'+ref,'Check payment','solid'))
@@ -273,6 +288,7 @@ function publicPage(){
  const side=`<div>${eventsView(q)}${q.goals.length>1?btn('Give','See all family goals →','line'):''}${schedule?`<article class=tint><small>Funeral programme</small>${block('Memorial service',q.service)}${block('Burial',[q.burialAt&&!(preview&&p.hidden.includes('burial'))?dateLabel(q.burialAt):'',q.burial].filter(Boolean).join('\n'))}${btn('Programme','View programme →','line')}</article>`:''}</div>`
  const body={Overview:`<section>${about}${side}</section>${payments(q)}`,Programme:`${eventsView(q)}<article><h2>Funeral programme</h2>${schedule}</article>`,Give:`<h2>Give in their memory</h2><p>Choose a family goal. The green amount is received. Gold shows outstanding pledges.</p>${songbook(q)}<div class=cards>${paged('goals',q.goals,g=>goal(g),4)}</div>${payments(q)}`,Tributes:`<h2>Tributes</h2>${write}<p>Free to post · Reviewed by the family</p>${paged('tributes',q.tributes||[],tribute)}`,Updates:`<article><h2>Family updates</h2><p>${esc(q.updates)}</p></article>`}
  main.innerHTML=`<div class="hero ${q.theme||'lake'}">${doves}<div>${q.photo?`<img alt="${esc(q.name)}" src="${q.photo}">`:sprig}<small>In loving memory of</small><h1>${esc(q.name)}</h1><div class=dates>${esc(q.years)}</div>${esc(q.location)}<div class=actions>${write}${!preview&&(q.live||q.example)?btn('bid','♫ Bid on a song','solid'):''}${q.goals.length?btn('Give',icon(2)+' Give in their memory','light'):''}</div>${q.music&&q.music!=='off'?btn('music',musicLabel()):''}</div></div>${nav(tabs,tab)}<div id=fundClock></div><div class="wrap ${q.example?'showcase':''}"><div class=flag>${preview?'Family preview · Visitor submissions disabled':q.example?btn('start','Create a memorial →','solid floating'):q.archived?'Archived fictional preview':q.goals.length?q.live?'M-Pesa available · '+percent(q.bps)+' platform fee':'Pledges only · Treasurer verification pending':''}</div>${body[tab]}</div>`
+ main.insertAdjacentHTML('beforeend','<footer class=container>'+legal+'</footer>')
  clearInterval(fundTimer);countdown(q)
 }
 const fields={name:'Full name',years:'Life dates',location:'Town or county',story:'Life story',service:'Service date, time and venue',burial:'Burial venue and directions',programme:'Funeral programme',directions:'Directions',stream:'Livestream URL',updates:'Family updates'}
@@ -385,11 +401,22 @@ function activityPage(records,total,payout){
  ${x.minor?`<div class=paymentAmount><b>${kes(x.minor)}</b><div class=fine>${payout?'M-Pesa cost '+kes(x.cost):x.state==='Confirmed'?percent(x.bps)+' fee · '+kes(x.fee)+'<br>Family balance '+kes(x.minor-x.fee):'No fee'}</div></div>`:''}</div>`).join('')||'<p>No matching transactions.</p>'}
  ${pager(total)}</article>`
 }
+function controlHistory(kind){
+ const list=(p.controlLog||[]).filter(x=>x.kind===kind)
+ return !list.length?'':'<details><summary>Recent changes</summary>'+list.map(r=>'<p>'+dateLabel(r.at)+' · '+esc(r.evidence)+'</p>'+(kind==='Rates'?rateList(r.after_value):'•••• '+esc(r.before_value)+' → •••• '+esc(r.after_value))).join('')+'</details>'
+}
+function rateList(rates){
+ return rates.map(([top,cost],i)=>'<div class=payment><span>'+cash((rates[i-1]?.[0]||0)+1)+' – '+cash(top)+'</span><b>'+cash(cost)+'</b></div>').join('')
+}
+function bandRow([limit='',cost='']){
+ return '<div class=rateRow>'+input('limit','Up to (KSh)',limit,'number','required min=1 max=250000')+input('cost','Fee (KSh)',cost,'number','required min=0 max=10000')+btn('dropRate','×','line')+'</div>'
+}
 function wallet(m,records,total){
  const available=m.fees-m.reserved,max=maxTransfer(available,1)
  let control='<p>Read-only snapshot. Use the hosted Owner dashboard to withdraw.</p>'
  if(p.metrics){
  control='<p>Saved M-Pesa number · '+esc(p.destination)+'</p>'
+ if(!m.blocked)control+=btn('walletChange','Change number','line')+controlHistory('Number')
  if(m.blocked)control+='<p>Withdrawal awaiting confirmation. Funds are reserved.</p>'
  else if(!max||!p.destination)control+='<p>No withdrawal available yet.</p>'
  else control+=form('quoteWithdrawal',input('amount','Amount to receive (KSh)',max,'number','min=1 step=1 required max='+max)+'<p class=fine>The M-Pesa charge comes from the available fee balance.</p>','Review withdrawal')
@@ -414,8 +441,9 @@ function ownerView(){
  if(owner)views.Withdrawals=office==='Withdrawals'?wallet(m,records,total):''
  if(!admin){
  views.Staff=people(p.staff,true)
- views.Fees=`<article><small>Kenya · M-Pesa</small><h2>Platform fee · ${percent(bps)}</h2><p>The platform fee applies to confirmed payments. Business Bouquet collection costs are payer-side. Registered M-Pesa transfers cost KSh 0 through 100, 5 through 1,500, 9 through 5,000, 11 through 20,000 and 13 through 250,000. The payout balance covers this cost.</p>${owner?form('setFee',input('percent','Platform fee (%)',bps/100,'number','min=0 max=100 required step=0.01')+'<p id=quote></p>','Save fee'):'Read only'}</article>`
+ views.Fees=`<article><small>Kenya · M-Pesa</small><h2>Platform fee · ${percent(bps)}</h2><p>Sendoff takes this share of confirmed contributions.</p>${owner?form('setFee',input('percent','Platform fee (%)',bps/100,'number','min=0 max=100 required step=0.01')+'<p id=quote></p>','Save fee'):'Read only'}</article>`
  if(owner&&p.metrics)views.Fees+='<article><h3>Safaricom tariff watch</h3><p>Daily document comparison · 05:00 EAT. Changes require review before rates are updated.</p>'+(p.tariffs?(p.tariffs.audit&&!p.tariffs.audit.error?block('Recorded fee check',p.tariffs.audit.collections+' collections · '+p.tariffs.audit.payouts+' payouts · '+p.tariffs.audit.exceptions+' differences'):'<p>Recorded charge check pending</p>')+block('Last check',dateLabel(p.tariffs.at))+block('B2C tariff',p.tariffs.states[0])+block('Paybill tariff',p.tariffs.states[1]):'<p>First comparison pending.</p>')+btn('checkTariffs','Check now','line')+'</article>'
+ if(owner&&p.metrics)views.Fees+='<article><h3>M-Pesa payout fees</h3>'+rateList(p.bands)+btn('editRates','Update M-Pesa fees','solid')+controlHistory('Rates')+'</article>'
  views.Audit=`<article><h3>Fee changes</h3>${changes.length?paged('history',changes,x=>`<p>${percent(x.from)} → ${percent(x.to)} · ${dateLabel(x.at)}</p>`):'No changes'}</article><article><h3>Staff access history</h3>${p.accessLog.length?paged('access',p.accessLog,x=>`<p>${esc(x.label)} · ${x.action} ${x.role} · ${dateLabel(x.at)}</p>`):'No changes'}</article>`
  }
  if(!views[office])office='Overview'
@@ -442,11 +470,11 @@ function feeExample(){
  $('#quote').textContent=x>=0&&x<=100?`On a KSh 1,000 gift, Sendoff would retain ${cash(Math.round(x*100)/10)} and the family would receive ${cash(1000-Math.round(x*100)/10)}.`:'Enter 0 to 100.'
 }
 function treasurerFields(c={}){
- return `<fieldset><legend>Committee treasurer</legend>${input('treasurerName','Treasurer’s full names',c.name,'text','required maxlength=100 placeholder="e.g. Mary Akinyi Otieno"')}${input('phone','M-Pesa number',c.number,'tel','required maxlength=25 placeholder="07XX XXX XXX or +254…"')}<div class=fine>Private to the committee. The treasurer does not need a login.</div><label class=check><input type=checkbox name=approve required>I approve this proposed receiving account for the family.</label></fieldset>`
+ return `<fieldset><legend>Committee treasurer</legend>${input('treasurerName','Treasurer’s full names',c.name,'text','required maxlength=100 placeholder="e.g. Mary Akinyi Otieno"')}${input('phone','M-Pesa number',c.number,'tel','required maxlength=25 placeholder="07XX XXX XXX or +254…"')}<div class=fine>We check the name and number with Safaricom before taking payments. If the check is unavailable, Sendoff confirms the number twice. A different name must be corrected.</div><label class=check><input type=checkbox name=approve required>The family agrees to send money to this number.</label></fieldset>`
 }
 function teamView(){
  const c=p.contact
- return `<article><small>Proposed recipient</small><h3>${esc(c?.name)}</h3><p>${esc(c?.number)}</p><p>Changes require your manager password and appear in the ledger. M-Pesa ${p.approved===p.recipient?p.verification==='provider'?'verified':'self-confirmed':'verification pending'}. ${p.automatic?'Confirmed funds are sent automatically after fees.':''}</p>${btn('changeTreasurer','Change treasurer','line')}</article>`
+ return `<article><small>Treasurer</small><h3>${esc(c?.name)}</h3><p>${esc(c?.number)}</p><p>Changes require your manager password and appear in the ledger. M-Pesa ${p.approved===p.recipient?p.verification==='provider'?'verified':'self-confirmed':'verification pending'}. ${p.automatic?'Money is sent automatically at your chosen amount.':''}</p>${btn('changeTreasurer','Change treasurer','line')}</article>`
 }
 function dateLabel(iso){
  return new Date(iso.length===16?iso+'+03:00':iso).toLocaleString('en-KE',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})+' EAT'
@@ -502,6 +530,16 @@ async function act(a){
  if(cmd==='bid')return bid(id)
  if(cmd==='trial')return trial(id)
  if(cmd==='hideSong'){await api('songVisibility',{id,hide:extra==='hide'});return load('manage')}
+ if(cmd==='editRates')return modal('Update M-Pesa fees',form('rateEdit','<p>Enter Safaricom’s new payout fees in order. The first range starts at KSh 1.</p><div id=bands>'+p.bands.map(bandRow).join('')+'</div>'+btn('addRate','＋ Add range','line')+input('source','Safaricom notice or reference','','text','required minlength=3 maxlength=180'),'Review fees'))
+ if(cmd==='addRate')return $('#bands').insertAdjacentHTML('beforeend',bandRow([]))
+ if(cmd==='walletChange')return modal('Change withdrawal number',form('walletEdit','<p>Use an M-Pesa number registered in your name. This only changes where your platform fees go.</p>'+input('current','Current number','','tel','required placeholder="07… or 01…"')+input('phoneFirst','New number with +254','','tel','required placeholder="+254…"')+input('phoneSecond','Repeat the new number starting with 0','','tel','required placeholder="07… or 01…"'),'Review number'))
+ if(cmd==='applyControl'||cmd==='acceptFallback'){
+ const req=dialog.pendingControl
+ if(!req)return
+ const result=await api(req.action,{...req,confirm:true,riskAccepted:cmd==='acceptFallback'})
+ if(result.fallback)return modal('Name check unavailable','<p>Safaricom could not check your name. Both entries match '+esc(req.phoneFirst)+'. If the number is wrong your money could go to someone else.</p>'+btn('close','Cancel','line')+btn('acceptFallback','I accept the risk. Save number','solid'))
+ delete dialog.pendingControl;dialog.close();await reloadPlatform();return notice('Saved')
+ }
  if(cmd==='checkTariffs'){await api('checkTariffs');await reloadPlatform();return}
  if(cmd==='refreshPayouts'){
  const result=await api('refreshPayouts')
@@ -586,7 +624,7 @@ async function act(a){
  }
  if(cmd==='deadline')return modal('Pledge deadline',form('deadline',input('deadline','Date and time in Kenya',p.deadline,'datetime-local')+'<p>Leave blank to use the day before burial, at the same time in Kenya.</p>'+btn('clearDate','Use default','line'),'Save deadline'))
  if(cmd==='clearDate'){$('#deadline input').value='';return}
- if(cmd==='changeTreasurer')return modal('Approve treasurer',form('treasurer',treasurerFields(p.contact)+input('password','Confirm manager password','','password','required autocomplete=current-password')+btn('close','Cancel','line'),'Save and authorize'))
+ if(cmd==='changeTreasurer')return modal('Approve treasurer',form('treasurer',treasurerFields(p.contact)+input('password','Confirm manager password','','password','required autocomplete=current-password')+btn('close','Cancel','line'),'Check and save'))
  if(cmd==='event')return editEvent(id)
  if(cmd==='removeEvent')return modal('Remove gathering?',`<p>Previous contributions remain in the ledger.</p>${btn('close','Cancel')}${btn('deleteEvent:'+id,'Remove gathering','solid')}`)
  if(cmd==='deleteEvent'){await api('removeEvent',{id});dialog.close();return load()}
@@ -643,6 +681,12 @@ if(['toggle'].includes(cmd)||id){
 }
 async function submit(f){
  const d=new FormData(f),b=Object.fromEntries(d)
+ if(f.id==='rateEdit'||f.id==='walletEdit'){
+ const rates=f.id==='rateEdit',bands=d.getAll('limit').map((x,i)=>[Number(x),Number(d.getAll('cost')[i])])
+ if(rates&&!validRates(bands))throw Error('Use increasing limits, ending at KSh 250,000.')
+ dialog.pendingControl={...b,bands,version:p.version,action:rates?'updateRates':'changeWallet'}
+ return modal(rates?'Confirm new fees':'Confirm new number',(rates?rateList(bands)+'<p>This changes future treasurer payouts and fee withdrawals. Earlier payments stay the same.</p>':'<p>Send future fee withdrawals to <b>'+esc(b.phoneFirst)+'</b> ('+esc(b.phoneSecond)+')? No funds will be sent now.</p>')+btn('close','Cancel','line')+btn('applyControl',rates?'Apply fees':'Verify and save','solid'))
+ }
  if(p?.example&&['trySong','tryGoal'].includes(f.id)){
  const n=number(b.amount)
  if(!Number.isSafeInteger(n)||n<1||n>250000)throw Error('Enter KSh 1 to 250,000')
@@ -665,7 +709,7 @@ async function submit(f){
  const r=await api(f.operation,{...f.snapshot,phoneFirst:b.phoneFirst,phoneSecond:b.phoneSecond,riskAccepted:!!b.risk})
  dialog.close();await reloadPlatform();notice(r.status||'Number confirmed');return
  }
- if(f.id==='login'){const name=b.address.trim().toLowerCase().split('.')[0];await api('login',{slug:name,password:b.password});if(location.pathname==='/m/'+name&&mode==='manager')location.reload();else location.assign('/m/'+name+'#manager');return}
+ if(f.id==='login'){const name=b.address.trim().toLowerCase().replace(/^https?:\/\//,'').split('.')[0];await api('login',{slug:name,password:b.password});if(location.pathname==='/m/'+name&&mode==='manager')location.reload();else location.assign('/m/'+name+'#manager');return}
  if(f.id==='staffAdd'){
  const {token}=await api(f.id,{...b,revision:p.revision})
  const address=location.origin+'/owner#staff/'+token
@@ -678,14 +722,15 @@ async function submit(f){
  const amount=Number(b.amount),fee=b2cFee(amount)
  const remaining=(p.metrics.fees-p.metrics.reserved)/100-amount-fee
  if(remaining<0)throw Error('Amount and M-Pesa fee exceed the available balance.')
- dialog.withdrawal={amount,fee,request:crypto.randomUUID(),destination:p.destination,confirm:true}
+ dialog.withdrawal={version:p.version,amount,fee,request:crypto.randomUUID(),destination:p.destination,confirm:true}
  modal('Confirm withdrawal',block('Saved M-Pesa number',p.destination)+'<p>You receive '+cash(amount)+'<br>M-Pesa fee '+cash(fee)+'<br>Total debit '+cash(amount+fee)+'<br>Balance after withdrawal '+cash(remaining)+'</p>'+btn('close','Cancel','line')+btn('sendFees','Send '+cash(amount),'solid'))
  return
  }
  if(f.id==='setFee'){p=await api('setFee',{bps:Math.round(Number(b.percent)*100),revision:p.revision});ownerView();notice('Fee saved');return}
- if(['create','treasurer'].includes(f.id))b.approve=!!b.approve
+ if(['create','treasurer'].includes(f.id)){b.approve=!!b.approve;b.riskAccepted=!!b.riskAccepted}
  if(f.getAttribute('id')==='create'){
  const r=await api('create',{...b,target:number(b.target),slug:b.address})
+ if(r.fallback)return confirmPhone(f)
  sessionStorage.removeItem('sendoffDraft')
 
  location.assign('/m/'+b.address+'#manager');return
@@ -708,6 +753,7 @@ async function submit(f){
  if(f.id==='fulfil')b.token=localStorage[pledgeKey(b.ticket)]
  if(b.pay||f.id==='fulfil'){b.request=f.dataset.request??=crypto.randomUUID();b.bps=p.bps}
  const result=await api(f.getAttribute('id'),b)
+ if(result.fallback)return confirmPhone(f)
  if(result.ticket)localStorage[pledgeKey(result.ticket)]=result.token
  if(result.payment){localStorage['mpesa:'+slug+':'+result.reference]=b.request;return track(result.reference,b.request)}
 
@@ -721,7 +767,7 @@ async function run(fn,button){
  try{await fn()}catch(e){if(dialog.open){dialog.querySelector('.error')?.remove();const msg=document.createElement('p');msg.className='error';msg.textContent=e.message;dialog.append(msg)}else notice(e.message)}
  finally{if(button)button.disabled=false}
 }
-document.onclick=e=>{if(e.target.closest("dialog a"))dialog.close();const b=e.target.closest('[data-a]');if(b)run(()=>act(b.dataset.a),b)}
+document.onclick=e=>{if(e.target.closest("dialog a"))dialog.close();const b=e.target.closest('[data-a]');if(b?.dataset.a==='dropRate')return b.closest('.rateRow').remove();if(b)run(()=>act(b.dataset.a),b)}
 document.onsubmit=e=>{e.preventDefault();run(()=>submit(e.target),e.submitter)}
 
 if(ownerRoute){api('owner').then(data=>{p=data;ownerView()}).catch(()=>main.innerHTML='<div class=wrap><h2>Page unavailable</h2></div>')}

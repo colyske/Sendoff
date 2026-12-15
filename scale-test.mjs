@@ -14,6 +14,7 @@ assert(!validNumberConfirmation(phone,phone,phone))
 let row,lookup='offline',stk,b2c,pushes=0,sends=0,paid=false
 global.fetch=async(url,options)=>{
  const u=new URL(url),body=options.body&&JSON.parse(options.body)
+ if(url.includes('sendoff_wallet'))return Response.json([{version:1,bands:[[100,0],[250000,8]]}])
  if(u.host.endsWith('supabase.co')){
  if(u.searchParams.get('select')==='slug')return Response.json([{slug}])
  if(u.searchParams.get('slug')==='eq.owner')return Response.json([])
@@ -36,18 +37,22 @@ async function call(action,data={},expected=200,url='https://localhost/',manager
  assert.equal(status,expected,action+' '+(out?.error||status))
  return out
 }
-await call('create',{name:'Test Memorial',treasurerName:name,password,phone,approve:true})
-await call('publish',{},200,undefined,true)
-const recipient=row.payload.recipient,goal=row.payload.goals[0].id
-const auth={key:owner,recipient,transferCount:0},fallback={...auth,riskAccepted:true,phoneFirst:phone,phoneSecond:'0700000001'}
-await call('approveAccount',{recipient},403)
-assert((await call('approveAccount',auth)).fallback)
-await call('approveAccount',{...fallback,phoneSecond:'0700000002'},400)
+const setup={name:'Test Memorial',treasurerName:name,password,phone,approve:true}
+assert((await call('create',setup)).fallback)
+const fallback={...setup,riskAccepted:true,phoneFirst:phone,phoneSecond:'0700000001'}
+await call('create',{...fallback,phoneSecond:'0700000002'},400)
 lookup='Another Person'
-await call('approveAccount',fallback,409)
+await call('create',fallback,409)
 lookup='offline'
-await call('approveAccount',fallback)
+await call('create',fallback)
 assert.equal(row.payload.verification,'self_confirmed')
+assert.equal(row.payload.automatic.recipient,row.payload.recipient)
+lookup=name
+await call('treasurer',setup,200,undefined,true)
+assert.equal(row.payload.automatic.verification,'provider')
+await call('publish',{},200,undefined,true)
+const goal=row.payload.goals[0].id
+await call('approveAccount',{},403)
 row.payload.ledger=Array.from({length:5000},(_,i)=>({id:randomUUID(),goal,status:'Pledged',amount:10,publicName:'Guest '+i}))
 await call('give',{goal,amount:100,donor:'Test',pay:false})
 const bid={goal,amount:100,donor:'Test',pay:true,song:'A song',artist:'Band',dedication:'With love',request:randomUUID(),phone,bps:200}

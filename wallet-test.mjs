@@ -21,7 +21,8 @@ global.fetch=async(url,options)=>{
  const body=options.body&&JSON.parse(options.body)
  if(url.includes('slug=eq.owner'))return Response.json([{revision:1,payload:{staff:[{role:'Admin',digest:digest(admin)}]}}])
  if(url.includes('sendoff_ready_payouts'))return Response.json([])
- if(url.includes('sendoff_wallet'))return Response.json([{msisdn:'254700000001'}])
+ if(url.includes('sendoff_wallet'))return Response.json([{msisdn:'254700000001',version:1,bands:[[100,0],[250000,8]]}])
+ if(url.includes('sendoff_control'))return Response.json(true)
  if(url.includes('sendoff_reserve')){
   if(entry)return Response.json(false)
   entry={digest:body.proof,amount_minor:body.kes*100,status:'Sending',msisdn:body.destination}
@@ -48,7 +49,15 @@ async function call(body,expected,query={}){
  await handler({body,method:'POST',headers:{'content-type':'application/json'},query},{setHeader(){},status(n){status=n;return this},json(o){out=o}})
  assert.equal(status,expected,JSON.stringify(out))
 }
-const request={action:'withdrawFees',amount:4,fee:0,request:randomUUID(),confirm:true,destination:'•••• 0001',key:owner}
+const request={action:'withdrawFees',version:1,amount:4,fee:0,request:randomUUID(),confirm:true,destination:'•••• 0001',key:owner}
+const update={key:owner,action:'updateRates',bands:[[100,0],[250000,8]],version:1,confirm:true,source:'fixture'}
+await call({...update,key:admin},403)
+await call({...update,action:'changeWallet',key:admin},403)
+await call({...update,bands:[[250000,-1]]},400)
+await call({...update,action:'changeWallet',current:'0700000001',phoneFirst:'+254700000002',phoneSecond:'0700000003'},400)
+await call(update,200)
+await call({...request,version:0},409)
+assert.equal(maxTransfer(100000,10,update.bands),992)
 for(const key of [admin,randomUUID()])await call({...request,key},403)
 await call({action:'refreshPayouts',key:admin},200)
 await call({...request,destination:'•••• 9999'},409)
