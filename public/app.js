@@ -70,7 +70,7 @@ const userIcon=svg('M20 21V19Q20 14 12 14T4 19V21M16 7A4 4 0 1 1 8 7A4 4 0 1 1 1
 const features=[
  [svg('M8 3V7M16 3V7M3 10H21M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5M8 15L11 18L16 13',32),'Create the page','Add their name, a photo and the funeral details. If you’re raising money, set a goal for costs like transport, meals or flowers.'],
  [svg('M8 17H12Q15 17 15 14H11L8 12H3V19L12 22L22 16Q21 14 19 15L14 17M12 11C-1 3 9 0 12 5C15 0 25 3 12 11Z',32),'Share it on WhatsApp','Send one link to family, friends and your committee. Anyone with the link can find the latest details, leave a tribute or, if fundraising is open, pledge or give.'],
- [svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M5 9L9 10M5 13L9 14M15 10L19 9M15 14L19 13',32),'Keep track of contributions','Your treasurer can see what’s been pledged and what’s been paid. When fundraising is over, you can close it and keep the page as a memorial.']
+ [svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M5 9L9 10M5 13L9 14M15 10L19 9M15 14L19 13',32),'Keep track of contributions','You can see what’s been pledged and what’s been paid. When your confirmed balance reaches the payout amount you chose, Sendoff automatically sends the money to your treasurer’s M-Pesa. When fundraising is over, you can close it and keep the page as a memorial.']
 ]
 const start=btn('start','Create a memorial'+arrow,'solid')
 const showcase=hosted?'https://jasper.sendoff.site/':'/m/jasper'
@@ -90,12 +90,12 @@ function home(){
  <p>With Sendoff, you can share funeral details, raise money through M-Pesa and collect photos and tributes for someone you’ve lost. Share one link in your WhatsApp group so everyone knows where to go.</p>
  <div class=actions>${savedDraft().name?btn('start','Continue your draft →','solid'):start}<a class="line pill" href="#how">See how it works</a></div>
  </div></div></div>
- <div class="container steps" id=how><h2>How it works</h2><ol class=three>${features.map(([s,t,d])=>`<li>${s}<h3>${t}</h3><p>${d}</p></li>`).join('')}</ol>${start}<p class=fine>You can accept pledges straight away. M-Pesa is available once the treasurer’s details are verified.</p></div>
+ <div class="container steps" id=how><h2>How it works</h2><ol class=three>${features.map(([s,t,d])=>`<li>${s}<h3>${t}</h3><p>${d}</p></li>`).join('')}</ol>${start}</div>
  <div class=journey><div class=container><div><small>Fictional example</small><h2>See Jasper’s memorial</h2><p>See what friends and family see when they open a Sendoff link. You can try any of these options without making a payment.</p><a class="example-link" href="${showcase}">${openBook} Open the example memorial ${arrow}</a></div><div class=ways>${[['song','♫','Bid on a song','Choose a favourite for the journey'],['meal','◌','Share a meal','Sponsor lunch after the service'],['nets','≈','Pass on his craft','Help an apprentice buy fishing nets']].map(([k,i,t,s])=>`<a href="${showcase}#${k}"><i aria-hidden="true">${i}</i><div><strong>${t}</strong><br>${s}</div><b aria-hidden="true">↗</b></a>`).join('')}</div></div></div>
  <div class=questions id=faq><div class=container><h2>Questions families ask</h2>${[
  ['What do we need to get started?','Enter the name of the deceased and the committee treasurer’s full names and M-Pesa number. Review the draft and publish when the family agrees. You can add a photo, dates, a livestream or directions later.'],
  ['Who can see our page?','Anyone with the shared link can read it. We ask search engines to leave it out of search results. Keep the Website Manager password private.'],
- ['How does giving work?','Friends and family can pledge or give through M-Pesa once the treasurer’s details are verified. A pledge is a promise to give. It only counts as paid once M-Pesa confirms the payment. Contributors can choose to hide their names.'],
+ ['How does giving work?','Friends and family can make a pledge or contribute via M-Pesa. A pledge is a promise to give. It only counts as paid once M-Pesa confirms the payment. Contributors can choose to hide their names.'],
  ['Can we keep the memorial after the funeral?','Yes. Stop fundraising and hide the programme when you are ready. The story, photographs and family-approved tributes stay at the same address.']
  ].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div>
  ${footer()}`
