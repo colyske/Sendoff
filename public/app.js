@@ -316,7 +316,7 @@ function editPage(group){
  const keys=groups[group]
  const select=(k,l,choices)=>`<label>${l}<select name="${k}">${Object.entries(choices).map(([value,title])=>`<option value="${value}" ${p[k]===value?'selected':''}>${title}</option>`).join('')}</select></label>`
  const body=keys.map(k=>`<div class=field>${['name','years','location','stream'].includes(k)?input(k,fields[k],p[k],k==='stream'?'url':'text',k==='name'?'required maxlength=90':''):area(k,fields[k],p[k])}${k==='name'?'':hide(k)}</div>`).join('')
- const style=group==='Appearance'?input('picture','Upload a photo of your loved one','','file','accept="image/*"')+'<p class=fine>This optional photo appears above their name. The family can replace or remove it at any time.</p>'+(p.photo?'<label class=check><input type=checkbox name=removePhoto>Remove current portrait</label>':'')+hide('photo')+select('theme','Cover theme',{lake:'Sunset clouds',dawn:'Warm dawn',grove:'Evergreen'})+select('music','Optional music · plays on request',{off:'No music',lake:'Quiet evening',bells:'Morning bells'}):''
+ const style=group==='Appearance'?input('picture','Upload a photo of your loved one','','file','accept="image/jpeg,image/png,image/webp"')+'<p class=fine>Optional · JPG, PNG or WebP, up to 15 MB. Sendoff resizes the photo for the web. You can replace or remove it later.</p>'+(p.photo?'<label class=check><input type=checkbox name=removePhoto>Remove current portrait</label>':'')+hide('photo')+select('theme','Cover theme',{lake:'Sunset clouds',dawn:'Warm dawn',grove:'Evergreen'})+select('music','Optional music · plays on request',{off:'No music',lake:'Quiet evening',bells:'Morning bells'}):''
  modal(group,form('save',body+style+(group==='Programme'?input('burialAt','Burial date and time (Kenya)',p.burialAt,'datetime-local')+'<p class=fine>Unless you set a separate deadline, pledges close 24 hours before burial.</p>':'')+(group==='Tributes'?hide('tributes'):'')+btn('close','Cancel','line'),'Save page'))
 }
 function editGoal(id,kit){
@@ -768,10 +768,14 @@ async function submit(f){
  b.hidden=[...p.hidden.filter(k=>!visibleControls.includes(k)),...d.getAll('hidden')]
  for(const k of Object.keys(fields))if(!(k in b))b[k]=p[k]||''
  if(b.picture?.size){
- const img=await createImageBitmap(b.picture),canvas=document.createElement('canvas')
+ if(!['image/jpeg','image/png','image/webp'].includes(b.picture.type))throw Error('Choose a JPG, PNG or WebP photo.')
+ if(b.picture.size>15*1024*1024)throw Error('That photo is over 15 MB. Choose a smaller image.')
+ const img=await createImageBitmap(b.picture).catch(()=>{throw Error('This photo could not be opened. Try another JPG, PNG or WebP photo.')})
+ const canvas=document.createElement('canvas')
  const scale=Math.min(1,800/Math.max(img.width,img.height))
  canvas.width=img.width*scale;canvas.height=img.height*scale
  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
+ img.close()
  b.photo=canvas.toDataURL('image/jpeg',.78)
  }
  delete b.picture
