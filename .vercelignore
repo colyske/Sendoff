@@ -18,3 +18,9 @@ private/
 node_modules/
 money-test.mjs
 wallet-test.mjs
+
+# Public brand icons must be included in the deployment.
+!public/favicon-32.png
+!public/apple-touch-icon.png
+!public/icon-192.png
+!public/icon-512.png
