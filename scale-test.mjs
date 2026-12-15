@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {randomUUID} from 'node:crypto'
+import {maskedNameMatches,validNumberConfirmation} from './daraja.mjs'
+const owner=randomUUID()
+process.env.SENDOFF_OWNER_DIGEST=createHash('sha256').update(owner).digest('hex')
+process.env.SENDOFF_KEY='fixture'
+const {default:handler}=await import('./api/page.mjs')
+Object.assign(process.env,{VERCEL_ENV:'production',DARAJA_CONSUMER_KEY:'fake',DARAJA_CONSUMER_SECRET:'fake',DARAJA_B2C_SECURITY_CREDENTIAL:'A'.repeat(344),DARAJA_SHORTCODE:'123456',DARAJA_PASSKEY:'example',DARAJA_B2C_INITIATOR_NAME:'dummy'})
+const phone='+254700000001',name='Mock Person',slug='testmemorial',password=randomUUID()
+for(const n of [name,'Mock Test','Mock Test Person'])assert(maskedNameMatches(n,'Mock Test Person'))
+assert(!maskedNameMatches('Mock Wrong','Mock Test Person'))
+assert(!validNumberConfirmation(phone,phone,phone))
+let row,lookup='offline',stk,b2c,pushes=0,sends=0,paid=false
+global.fetch=async(url,options)=>{
+ const u=new URL(url),body=options.body&&JSON.parse(options.body)
+ if(u.host.endsWith('supabase.co')){
+ if(u.searchParams.get('select')==='slug')return Response.json([{slug}])
+ if(u.searchParams.get('slug')==='eq.owner')return Response.json([])
+ if(options.method==='GET')return Response.json(row?[row]:[])
+ if(row&&body.revision!==row.revision+1)return Response.json([])
+ row=body;return Response.json([row])
+ }
+ assert.equal(u.host,'api.safaricom.co.ke')
+ if(url.includes('oauth'))return Response.json({access_token:'fixture'})
+ if(url.includes('hakikisha'))return lookup==='offline'?Response.json({},{status:503}):Response.json({responseCode:'0',fullName:lookup})
+ if(url.includes('stkpushquery'))return Response.json({MerchantRequestID:'merchant',CheckoutRequestID:body.CheckoutRequestID,ResponseCode:'0',ResultCode:paid?0:4999})
+ if(url.includes('stkpush/')){pushes++;stk=body;return Response.json({ResponseCode:'0',MerchantRequestID:'merchant',CheckoutRequestID:pushes===1?'checkout':'checkout'+pushes})}
+ if(url.includes('paymentrequest')){sends++;b2c=body;return Response.json({ResponseCode:'0',ConversationID:'C1',OriginatorConversationID:'O1'})}
+ throw Error('Unexpected request')
+}
+let cookie
+async function call(action,data={},expected=200,url='https://localhost/',manager=false){
+ let status=200,out
+ await handler({body:{slug,action,...data},method:'POST',headers:{host:'localhost:4191','content-type':'application/json',cookie:manager?cookie:''},query:Object.fromEntries(new URL(url).searchParams)},{setHeader(k,v){if(k==='Set-Cookie')cookie=v.split(';')[0]},status(n){status=n;return this},json(o){out=o}})
+ assert.equal(status,expected,action+' '+(out?.error||status))
+ return out
+}
+await call('create',{name:'Test Memorial',treasurerName:name,password,phone,approve:true})
+await call('publish',{},200,undefined,true)
+const recipient=row.payload.recipient,goal=row.payload.goals[0].id
+const auth={key:owner,recipient,transferCount:0},fallback={...auth,riskAccepted:true,phoneFirst:phone,phoneSecond:'0700000001'}
+await call('approveAccount',{recipient},403)
+assert((await call('approveAccount',auth)).fallback)
+await call('approveAccount',{...fallback,phoneSecond:'0700000002'},400)
+lookup='Another Person'
+await call('approveAccount',fallback,409)
+lookup='offline'
+await call('approveAccount',fallback)
+assert.equal(row.payload.verification,'self_confirmed')
+row.payload.ledger=Array.from({length:5000},(_,i)=>({id:randomUUID(),goal,status:'Pledged',amount:10,publicName:'Guest '+i}))
+await call('give',{goal,amount:100,donor:'Test',pay:false})
+const bid={goal,amount:100,donor:'Test',pay:true,song:'A song',artist:'Band',dedication:'With love',request:randomUUID(),phone,bps:200}
+await call('give',{...bid,pay:false},400)
+await call('give',bid)
+assert.equal((await call('read')).songs.length,0)
+paid=true
+const cb={Body:{stkCallback:{CheckoutRequestID:'checkout',ResultCode:0}}}
+for(let i=0;i<2;i++)await call('',cb,200,stk.CallBackURL)
+const page=await call('read')
+assert.equal(page.songTotal,100)
+assert.equal(page.songs[0].bids,1)
+assert.equal(page.goals[0].raised,100)
+assert.equal(page.goals[0].pledged,50100)
+assert.equal(page.contributionCount,5002)
+assert.equal(page.contributions.length,12)
+assert.equal((await call('read',{offset:4992})).contributions.length,10)
+await call('ledger',{},403)
+const report=await call('ledger',{filter:'Confirmed'},200,undefined,true)
+assert.equal(report.ledger.length,1)
+const ids=new Set()
+for(let offset=0;offset<5002;offset+=250){
+ const part=await call('ledger',{export:true,offset},200,undefined,true)
+ assert(part.ledger.length<=250)
+ for(const r of part.ledger)ids.add(r.id)
+}
+assert.equal(ids.size,5002)
+console.log('PASS 5,002 entries on one page, confirmed song bid, callback replay, pagination and complete export')

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 174">
+<defs><linearGradient id="feather" x2=".3" y2="1"><stop stop-color="#fff"/><stop offset=".75" stop-color="#fff9eb"/><stop offset="1" stop-color="#cfc6ad"/></linearGradient>
+<g id="bird" fill="url(#feather)" stroke="#b59862" stroke-width=".65" stroke-linejoin="round">
+<path d="M66 58Q86 19 128 6Q123 16 106 27Q119 21 124 22Q117 31 102 37L115 35Q103 47 83 52Z"/>
+<path d="M7 85Q28 77 49 60Q59 51 74 52Q83 53 90 45Q99 37 108 46L116 48L108 51Q104 53 99 61Q86 79 53 71L26 95L25 88L13 92L17 85Z"/>
+<path d="M81 57C75 39 62 30 44 24Q23 17 9 2Q11 19 32 31L12 20Q18 33 37 40L19 35Q25 46 44 49L32 48Q42 59 67 61" />
+<circle cx="103" cy="46" r="1.2" fill="#524332"/><path d="M107 49L116 48L108 51Z" fill="#c89642"/></g></defs>
+<use href="#bird" transform="translate(32 58) rotate(-8)"/><use href="#bird" transform="translate(176 13) scale(.66) rotate(9)"/><use href="#bird" transform="translate(165 99) scale(.35)"/></svg>

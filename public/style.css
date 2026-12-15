@@ -221,3 +221,34 @@ legend{font:22px Georgia;padding:0 4px}
 .desk .filters{display:flex;gap:6px;flex-wrap:wrap}
 @media(max-width:620px){.control .rail{grid-template-columns:repeat(3,minmax(0,1fr))}.weekly{font-size:10px}.activityRow .paymentAmount{text-align:left;white-space:normal}}
 .estimate{background:#e6f3eb;color:#174635;padding:14px;border-radius:14px;line-height:1.55;font-size:14px;margin:14px 0}.estimate p{margin:8px 0 0}
+.hero{position:relative;isolation:isolate}
+.hero img.doves,.land img.doves{position:absolute;top:5%;right:6%;width:clamp(180px,22vw,340px);height:auto;pointer-events:none;background:none;border:0;border-radius:0;margin:0;box-shadow:none;filter:drop-shadow(0 7px 6px #69491b20)}
+.hero img.doves{z-index:-1}
+.hero>div>img:not(.doves){outline:1px solid #ffe3a5;outline-offset:5px;box-shadow:0 12px 42px #092b2466}
+.demo{font:600 12px system-ui;letter-spacing:.09em;color:#825620;border:1px solid #dac293;border-radius:30px;padding:5px 10px;background:#fff8e5}
+.showcase .floating{position:fixed;z-index:5;right:max(18px,4%);bottom:calc(17px + env(safe-area-inset-bottom));background:#123e35;color:#fff9eb;border:1px solid #e7cd93;box-shadow:0 8px 30px #0d302c47,0 0 0 4px #fffbf5ba;padding:15px 24px}
+.showcase .flag{margin:0;padding:0}
+.journey{background:radial-gradient(ellipse at bottom left,#2a594b,#113b33 75%);color:#fffaf0}
+.journey .container{padding:54px 0;display:grid;grid-template-columns:1fr 1fr;gap:8%;align-items:center}
+.journey h2{font-size:clamp(34px,3.6vw,56px);letter-spacing:-.04em}
+.journey small,.journey em,.sleeve small{color:#ebcb8f}
+.journey p,.sleeve p{color:#e1ede8}
+.ways a{border-bottom:1px solid #fffae444;padding:17px 0;display:flex;align-items:center;gap:18px;color:#e3eadf;text-decoration:none;font-size:14px}
+.ways a:hover{background:#ffffff10}
+.ways i,.track i{display:grid;place-items:center;font:italic 24px Georgia;border-radius:50%;min-width:46px;height:46px;background:#fff7de18;border:1px solid #e8d09c80;color:#f7d190}
+.ways b{margin-left:auto}.ways strong{font:23px Georgia;color:#fff8e9}
+.sleeve{position:relative;overflow:hidden;border-radius:16px;background:linear-gradient(120deg,#173b32,#2c6355);padding:24px 26% 20px 20px;color:white}
+.sleeve:after{content:"";position:absolute;right:-64px;top:calc(50% - 90px);width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,#162e26 3%,#e6bc72 4% 17%,transparent 18%),repeating-radial-gradient(circle,#112822 0 2px,#28463d 3px 4px);box-shadow:-6px 7px 18px #051d1666}
+.sleeve h2{color:#fff8e4;font-style:italic;letter-spacing:-.04em;margin:10px 0}.sleeve p{margin:0;font-size:14px}
+.track{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;padding:20px 0;border-bottom:1px solid #dfdbc9;align-items:start}
+.track i{min-width:30px;height:30px;background:#fff7de;color:#785023;font-size:18px}
+.track p{font:italic 16px/1.4 Georgia;color:#77552b;margin:8px 0}
+.track strong,.track button{display:block;font-size:13px;text-align:right}.track button{margin-top:6px;padding:8px 10px}
+#playlist,.cards{scroll-margin-top:82px}.showcase{padding-bottom:60px}
+@media(max-width:760px){
+.hero img.doves{width:100px;right:4%;top:6%}.land img.doves{width:118px;top:auto;bottom:120px;right:1%}
+.journey .container{display:block;padding:38px 0}.ways a{gap:12px}.ways strong{font-size:20px}
+.showcase .floating{padding:13px 17px;font-size:14px}
+.sleeve:after{right:-110px}.sleeve{padding:20px 24% 18px 16px}
+.hero .actions{flex-wrap:wrap;justify-content:center}.track{gap:7px}
+}

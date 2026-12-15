@@ -223,7 +223,7 @@ async function ownerRequest(a,key,b){
  if(role==='Admin')return info
  if(role==='Owner'&&process.env.SENDOFF_KEY){
  const record=await db('system_tariffs')
- if(record)info.tariffs={at:record.payload.at,states:record.payload.observations.map(x=>x.state)}
+ if(record)info.tariffs={audit:record.payload.audit,at:record.payload.at,states:record.payload.observations.map(x=>x.state)}
  }
  return {...info,staff:membersView(staff),bps:payload.bps,changes:payload.changes,accessLog:payload.accessLog||[]}
 }
@@ -360,22 +360,53 @@ async function wake(slug){
  }
 }
 // A changed document is a review signal, never executable pricing policy.
+async function auditCharges(){
+ const stats={collections:0,payouts:0,exceptions:0}
+ for(let offset=0;;offset+=25){
+ const rows=await financeDb('memorials?select=ledger:payload->ledger,transfers:payload->transfers&payload->>production=eq.true&order=slug&limit=25&offset='+offset,undefined,'GET')
+ for(const p of rows){
+ for(const r of p.ledger||[])if(r.event&&r.status==='Confirmed'){
+ stats.collections++
+ if((r.collectionCostMinor??(r.amount<=100?0:null))!==0)stats.exceptions++
+ }
+ for(const t of p.transfers||[])if(t.status==='Paid'){
+ stats.payouts++
+ if((t.costMinor??0)!==100*b2cFee(t.amount_minor/100))stats.exceptions++
+ }
+ }
+ if(rows.length<25)return stats
+ }
+}
 async function monitorTariffs(){
  const saved=await db('system_tariffs')
  const files=['M-PESA-BULK-PAYMENT-TARIFF-FORM.pdf','paybill-standard-tariff.pdf']
+ const audit=await auditCharges().catch(()=>({error:true}))
  const observations=await Promise.all(files.map(async(file,i)=>{
  const previous=saved?.payload.observations[i]
  const baseline=previous?.baseline
- try{
- const response=await fetch('https://www.safaricom.co.ke/images/Downloads/'+file,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)})
- if(!response.ok||Number(response.headers.get('content-length'))>10000000)throw Error()
+ for(const name of i?[file,'PAYBILL-STANDARD-TARIFF.pdf']:[file])try{
+ const response=await fetch('https://www.safaricom.co.ke/images/Downloads/'+name,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500)})
+ if(!response.ok||Number(response.headers.get('content-length'))>6500000)throw Error()
  const bytes=Buffer.from(await response.arrayBuffer())
  if(bytes.length<1000||bytes.length>10000000||bytes.toString('ascii',0,5)!=='%PDF-')throw Error()
  const digest=createHash('sha256').update(bytes).digest('hex')
- return {file,baseline:baseline||digest,digest,state:!baseline?'First observation':digest===baseline?'Unchanged':'Changed · review required'}
- }catch{return {file,baseline,state:'Unavailable',digest:previous?.digest}}
+ return {file,pageBaseline:previous?.pageBaseline,baseline:baseline||digest,digest,state:!baseline?'First observation':digest===baseline?'Unchanged':'Changed · review required'}
+ }catch{}
+ const page=i?'paybill':'bulk'
+ try{
+ const res=await fetch('https://www.business.safaricom.co.ke/products/m-pesa-'+page,{signal:AbortSignal.timeout(7500),redirect:'error'})
+ if(!res.ok)throw Error()
+ const html=await res.text()
+ const title=html.match(/<title>([^<]+)<\/title>/i)?.[1]||''
+ if(!(i?/paybill/i:/bulk payments/i).test(title))throw Error()
+ const terms=html.split('</head>').pop().split('<script')[0].replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim()
+ if(terms.length<200)throw Error()
+ const fingerprint=createHash('sha256').update(terms).digest('hex')
+ const pageBaseline=previous?.pageBaseline||fingerprint
+ return {file,baseline,digest:previous?.digest,pageBaseline,state:pageBaseline===fingerprint?(previous?.pageBaseline?'Business page unchanged · PDF unavailable':'Business page recorded · PDF unavailable'):'Business page changed · review required'}
+ }catch{return {file,baseline,pageBaseline:previous?.pageBaseline,state:'Unavailable',digest:previous?.digest}}
  }))
- await db('system_tariffs',saved?.revision||0,{observations,at:now()})
+ await db('system_tariffs',saved?.revision||0,{audit,observations,at:now()})
  return observations.map(x=>x.state)
 }
 async function recover(){
@@ -621,10 +652,24 @@ export default async function handler(req,res){
  p.tributes.push({state:'Approved',author:'Peter',text:'He taught me to read the wind before I learned to row. Every apprentice got a place in his boat.'},{state:'Approved',author:'Atieno',text:'I will miss the little whistle that told us he was almost home, and all the stories that came with supper.'})
  }
  if(slug==='daniel'){
+ // Demo bids contribute directly to the funeral fund.
+ for(const [song,amount,publicName,dedication] of [['Amazing Grace',7500,'Choir & friends','For all those Sunday mornings.'],['Mungu Atukuzwe',4800,'Lakeview neighbours','We still hear you singing in the boat.']])p.ledger.push({id:id(),goal:p.goals[0].id,artist:song==='Amazing Grace'?'Traditional':'St. Mark’s Choir',song,amount,publicName,dedication,status:'Confirmed',event:'sample-'+song})
  for(const g of [{id:'circle',name:'Friends of Dunga',target:50000,unit:500,unitName:'friend',description:'100 friends giving KSh 500 each can cover the family’s travel costs.'},{id:'meal',name:'Share a meal',unitName:'meal',target:30000,unit:300,description:'Sponsor lunch for guests coming to the service.'}])if(!p.goals.some(x=>x.id===g.id))p.goals.push(g)
  }
  const deadline=effective(p), closed=!!deadline&&Date.now()>=Date.parse(deadline+'+03:00')
  if(a==='give'&&b.pay===false)check(!closed,'New pledges have closed.',409)
+ const requests=p.ledger.filter(r=>r.song&&r.event&&r.status==='Confirmed').reverse()
+ const playlist=(all=false)=>{
+ const songs=new Map()
+ for(const r of requests){
+ if(!all&&r.hiddenSong)continue
+ const key=JSON.stringify([r.song,r.artist].map(x=>x.trim().replace(/\s+/g,' ').toLowerCase())),s=songs.get(key)||{title:r.song,artist:r.artist,amount:0,bids:0}
+ s.amount+=r.amount;s.bids++
+ if(!s.dedication&&r.dedication){s.dedication=r.dedication;s.by=r.publicName}
+ songs.set(key,s)
+ }
+ return [...songs.values()].sort((x,y)=>y.amount-x.amount)
+ }
  const totals=p.goals.map(g=>({...g,raised:p.ledger.filter(r=>r.goal===g.id&&r.status==='Confirmed').reduce((s,r)=>s+r.amount,0)}))
  for(const g of totals)g.pledged=p.ledger.filter(r=>r.goal===g.id&&r.status==='Pledged').reduce((s,r)=>s+r.amount,0)
  if(a==='read'){
@@ -636,11 +681,18 @@ export default async function handler(req,res){
  out.bps=(await policy()).payload.bps
  out.theme=p.theme
  out.music=p.music
+ out.songs=playlist()
  if(giving){
+ out.songTotal=requests.reduce((n,r)=>n+r.amount,0)
  out.deadline=deadline
  out.closed=closed
- out.contributions=p.ledger.filter(r=>r.publicName&&(r.status==='Pledged'||(r.event&&r.status==='Confirmed'))).reverse().map(r=>({name:r.publicName,amount:r.amount,goal:r.goal,status:r.status,ticket:r.status==='Pledged'?r.ticket:undefined}))
- }
+ // Only expose public names and pledge tickets while fundraising is open.
+ const list=p.ledger.filter(r=>r.publicName&&(r.status==='Pledged'||(r.event&&r.status==='Confirmed'))).reverse()
+ const offset=Number.isSafeInteger(b.offset)&&b.offset>=0?b.offset:0
+ out.contributionCount=list.length
+ out.contributions=list.slice(offset,offset+12).map(r=>({name:r.publicName,amount:r.amount,goal:r.goal,status:r.status,ticket:r.status==='Pledged'?r.ticket:undefined}))
+ }else out.contributions=[]
+
  for(const k of ['years','location','story','service','burial','directions','programme','updates','stream','photo'])if(!p.hidden.includes(k))out[k]=p[k]
  return res.json(out)
  }
@@ -648,14 +700,18 @@ export default async function handler(req,res){
  if(a==='manage'){
  check(manager||legacy)
  const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,...view}=p
- return res.json({...view,availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
+ return res.json({...view,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
  }
  if(a==='releaseBalance'){
  check(manager&&authorized(p))
  check(b.transferCount===(p.transfers||[]).length&&b.recipient===p.recipient&&b.amount===maxTransfer(balance(p)),'Balance changed. Refresh before releasing.',409)
  return res.json(await dispatch(slug,p,revision,b,true))
  }
- if(a==='ledger'){check(manager||legacy);return res.json({automatic:authorized(p),transfers:(p.transfers||[]).map(safeTransfer),balance:balance(p),ledger:p.ledger.map(({secret,digest,request,phone,attempts,...row})=>row),audit:p.audit,goals:totals,name:p.name})}
+ if(a==='ledger'){check(manager||legacy);
+ const offset=Number.isSafeInteger(b.offset)&&b.offset>=0?b.offset:0
+ const list=['Confirmed','Pledged'].includes(b.filter)?p.ledger.filter(r=>r.status===b.filter):p.ledger
+ const batch=b.export?list.slice(offset,offset+250):list.slice(Math.max(0,list.length-offset-12),Math.max(0,list.length-offset))
+ return res.json({automatic:authorized(p),transfers:(p.transfers||[]).map(safeTransfer),balance:balance(p),revision,ledgerCount:list.length,fees:p.ledger.reduce((s,r)=>s+(r.feeMinor||0),0),ledger:batch.map(({secret,digest,request,phone,attempts,...row})=>row),audit:p.audit,goals:totals,name:p.name})}
 
  let result={}
  if(a==='tribute'){
@@ -668,10 +724,11 @@ export default async function handler(req,res){
  return res.json(await startPayment(slug,p,revision,row,b))
 
  }else if(a==='give'){
- check(giving&&p.goals.some(g=>g.id===b.goal)&&p.ledger.length<2000)
+ check(giving&&p.goals.some(g=>g.id===b.goal))
  check(b.pay===false||(b.pay===true&&enabled(p)),'M-Pesa unavailable',409)
  const row={id:id(),merchant:id(),at:now(),recipient:p.recipient,goal:b.goal,amount:money(b.amount),note:str(b.note||'',60),status:'Pledged'}
  row.publicName=b.hide===true?'Anonymous':str(b.donor,60,true)
+ if(b.song!==undefined){check(b.goal===p.goals[0].id&&b.pay===true,'Song bids require M-Pesa payment.',400);row.song=str(b.song,90,true);row.artist=str(b.artist,80,true);row.dedication=str(b.dedication||'',120)}
  if(b.gathering){
  const gathering=p.events?.find(e=>e.id===b.gathering&&e.goal===b.goal)
  check(gathering)
@@ -684,11 +741,11 @@ export default async function handler(req,res){
  result.reference=row.id
  }else{
  check(manager)
- const what={milestone:'Changed payout milestone to KSh '+b.milestone,save:'Edited memorial',deadline:'Changed pledge deadline',publish:'Published memorial',unpublish:'Unpublished memorial',moderate:'Tribute · '+b.state,treasurer:'Changed treasurer',toggle:'Changed fundraising status',goal:'Saved funding goal',event:'Saved gathering',removeEvent:'Removed gathering',logistics:'Updated programme and notices',addMember:'Granted committee access',revoke:'Revoked committee access'}
+ const what={songVisibility:'Updated song visibility',milestone:'Changed payout milestone to KSh '+b.milestone,save:'Edited memorial',deadline:'Changed pledge deadline',publish:'Published memorial',unpublish:'Unpublished memorial',moderate:'Tribute · '+b.state,treasurer:'Changed treasurer',toggle:'Changed fundraising status',goal:'Saved funding goal',event:'Saved gathering',removeEvent:'Removed gathering',logistics:'Updated programme and notices',addMember:'Granted committee access',revoke:'Revoked committee access'}
  ;(p.activity??=[]).unshift({actor:role,role,action:what[a],at:now()})
  p.activity.length=Math.min(200,p.activity.length)
  switch(a){
-
+ case 'songVisibility':{const r=p.ledger.find(x=>x.song&&x.id===b.id);check(r&&typeof b.hide==='boolean');r.hiddenSong=b.hide;break}
  case 'save':
  if('burialAt' in b)p.burialAt=kenyaTime(b.burialAt)
  if(b.theme)p.theme=['lake','grove','dawn'].includes(b.theme)?b.theme:'lake'
@@ -713,6 +770,7 @@ export default async function handler(req,res){
  goal.unit=b.unit?money(b.unit):0
  goal.unitName=goal.unit?str(b.unitName,32,true):''
  check(goal.unit<=goal.target,'Each sponsorship must fit the target',400)
+
  if(b.id){
  const old=p.goals.find(g=>g.id===b.id)
  check(old)
