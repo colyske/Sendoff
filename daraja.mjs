@@ -242,6 +242,19 @@ export async function lookupB2cRecipient(msisdn, { env = process.env, fetcher = 
     throw new RecipientLookupError(!responseCode ? "unrecognized_response" :
       !["0", "200"].includes(responseCode) ? "provider_not_confirmed" : "name_missing");
   }
+  // A full recipient number, when supplied, must agree with the request.
+  const agrees = (node, depth = 0) => {
+    if (!node || typeof node !== "object" || depth > 5) return true;
+    return Object.entries(node).every(([key, value]) => {
+      if (!["msisdn", "recipientmsisdn", "phonenumber", "mobilenumber"].includes(key.toLowerCase().replace(/[^a-z]/g, ""))) return agrees(value, depth + 1);
+      if (value == null || value === "") return true;
+      const digits = String(value).replace(/[\s()+-]/g, "").replace(/^0/, "254");
+      if (/^\d{9}$/.test(digits)) return "254" + digits === normalized;
+      if (/^[\d*xX]{12}$/.test(digits)) return [...digits].every((c,i) => /[*xX]/.test(c) || c === normalized[i]);
+      return false;
+    });
+  };
+  if (!agrees(result)) throw new RecipientLookupError("number_mismatch");
   return { verified: true, nameMatches: expectedName ? maskedNameMatches(expectedName, name) : null, network: "safaricom" };
 }
 

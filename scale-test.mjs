@@ -5,7 +5,20 @@ import {maskedNameMatches,validNumberConfirmation} from './daraja.mjs'
 const owner=randomUUID()
 process.env.SENDOFF_OWNER_DIGEST=createHash('sha256').update(owner).digest('hex')
 process.env.SENDOFF_KEY='fixture'
-const {default:handler}=await import('./api/page.mjs')
+const {default:handler,journey}=await import('./api/page.mjs')
+const boundary=Date.parse('2026-12-17T18:00:00+03:00')
+for(const now of [boundary,boundary+1,Date.parse('2026-12-31T23:00:00Z'),Date.parse('2028-02-29T04:00:00Z')]){
+ const q={}
+ journey(q,now)
+ const first=Date.parse(q.events[0].when+'+03:00')
+ assert(first-now>=4*86400000&&first-now<11*86400000)
+ assert.equal(new Date(first).getUTCDay(),1)
+ assert.equal(new Date(q.burialAt+'Z').getUTCDay(),5)
+ assert(q.events.every((e,i)=>new Date(e.when+'Z').getUTCDay()===i+1))
+ assert(q.programme.includes(q.service.split(' · ')[0]))
+ if(now===boundary)assert.equal(q.burialAt,'2026-12-25T14:00')
+ if(now===boundary+1)assert.equal(q.burialAt,'2027-01-01T14:00')
+}
 Object.assign(process.env,{VERCEL_ENV:'production',DARAJA_CONSUMER_KEY:'fake',DARAJA_CONSUMER_SECRET:'fake',DARAJA_B2C_SECURITY_CREDENTIAL:'A'.repeat(344),DARAJA_SHORTCODE:'123456',DARAJA_PASSKEY:'example',DARAJA_B2C_INITIATOR_NAME:'dummy'})
 const phone='+254700000001',name='Mock Person',slug='testmemorial',password=randomUUID()
 for(const n of [name,'Mock Test','Mock Test Person'])assert(maskedNameMatches(n,'Mock Test Person'))
@@ -24,7 +37,7 @@ global.fetch=async(url,options)=>{
  }
  assert.equal(u.host,'api.safaricom.co.ke')
  if(url.includes('oauth'))return Response.json({access_token:'fixture'})
- if(url.includes('hakikisha'))return lookup==='offline'?Response.json({},{status:503}):Response.json({responseCode:'0',fullName:lookup})
+ if(url.includes('hakikisha'))return lookup==='offline'?Response.json({},{status:503}):Response.json({responseCode:'0',fullName:lookup==='wrongPhone'?name:lookup,msisdn:lookup==='wrongPhone'?'254700000002':phone})
  if(url.includes('stkpushquery'))return Response.json({MerchantRequestID:'merchant',CheckoutRequestID:body.CheckoutRequestID,ResponseCode:'0',ResultCode:paid?0:4999})
  if(url.includes('stkpush/')){pushes++;stk=body;return Response.json({ResponseCode:'0',MerchantRequestID:'merchant',CheckoutRequestID:pushes===1?'checkout':'checkout'+pushes})}
  if(url.includes('paymentrequest')){sends++;b2c=body;return Response.json({ResponseCode:'0',ConversationID:'C1',OriginatorConversationID:'O1'})}
@@ -41,6 +54,10 @@ const setup={name:'Test Memorial',treasurerName:name,password,phone,approve:true
 assert((await call('create',setup)).fallback)
 const fallback={...setup,riskAccepted:true,phoneFirst:phone,phoneSecond:'0700000001'}
 await call('create',{...fallback,phoneSecond:'0700000002'},400)
+lookup=name
+await call('create',{...fallback,phoneSecond:'0700000002'},400)
+lookup='wrongPhone'
+await call('create',fallback,409)
 lookup='Another Person'
 await call('create',fallback,409)
 lookup='offline'

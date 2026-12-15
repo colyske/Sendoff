@@ -258,21 +258,27 @@ async function ownerRequest(a,key,b){
  }
  return {...info,staff:membersView(staff),bps:payload.bps,changes:payload.changes,accessLog:payload.accessLog||[]}
 }
-function journey(p){
+export function journey(p,now=Date.now()){
+ // Monday evening in Nairobi. Move the entire programme together on Thursday.
+ const day=86400000,week=7*day,anchor=Date.parse('2026-12-14T18:00:00+03:00')
+ const first=anchor+Math.ceil((now+4*day-anchor)/week)*week
+ const date=i=>new Date(first+i*day)
+ const at=(i,time)=>date(i).toISOString().slice(0,10)+'T'+time
+ const label=i=>date(i).toLocaleDateString('en-GB',{timeZone:'Africa/Nairobi',weekday:'long',day:'numeric',month:'long'})
  Object.assign(p,{
  location:'Nairobi & Kisumu, Kenya',
  story:'Jasper grew up in Dunga, Kisumu, where his father taught him to read the wind on Lake Victoria. He later settled in Nairobi, where he lived for more than thirty years until his death. He always kept a spare chair at his table for someone just arriving from home.\n\nEach visit to Dunga began before sunrise. Jasper would mend nets with the younger fishers and take an apprentice out on the water. His family will bring him home to rest by the lake.',
- service:'Thursday, 17 December · 10:00 am\nSt. Mark’s Chapel, Nairobi',
+ service:label(2)+' · 10:00 am\nSt. Mark’s Chapel, Nairobi',
  burial:'Family home, Dunga, Kisumu',
- burialAt:'2026-12-19T14:00',deadline:'',
- directions:'In Nairobi, meet at the chapel gate on Friday at 5:30 am. The cortege leaves at 6:00 am for Kisumu via Nakuru and Kericho. In Kisumu, family ushers will meet guests at Dunga Beach and guide them to the homestead.',
- programme:'Thursday, 17 December · Nairobi\n10:00 am   Memorial service at St. Mark’s Chapel\n\nFriday, 18 December · Nairobi to Kisumu\n5:30 am   Assemble at the chapel\n6:00 am   Cortege departs for Kisumu\n4:00 pm   Family welcome at Dunga\n\nSaturday, 19 December · Dunga, Kisumu\n9:00 am   Guests arrive at the family home\n10:00 am   Funeral service and tributes\n2:00 pm   Burial at the homestead\n3:00 pm   Lunch together',
- updates:'The family bus will travel with the cortege from Nairobi to Kisumu on Friday. Please confirm your seat with the transport coordinator at the Wednesday harambee.',
+ burialAt:at(4,'14:00'),deadline:'',
+ directions:'In Nairobi, meet at the chapel gate on Thursday at 5:30 am. The cortege leaves at 6:00 am for Kisumu via Nakuru and Kericho. In Kisumu, family ushers will meet guests at Dunga Beach and guide them to the homestead.',
+ programme:`${label(2)} · Nairobi\n10:00 am   Memorial service at St. Mark’s Chapel\n\n${label(3)} · Nairobi to Kisumu\n5:30 am   Assemble at the chapel\n6:00 am   Cortege departs for Kisumu\n4:00 pm   Family welcome at Dunga\n\n${label(4)} · Dunga, Kisumu\n9:00 am   Guests arrive at the family home\n10:00 am   Funeral service and tributes\n2:00 pm   Burial at the homestead\n3:00 pm   Lunch together`,
+ updates:'The family bus will travel with the cortege from Nairobi to Kisumu on Thursday. Please confirm your seat with the transport coordinator at the Tuesday harambee.',
  events:[
- {id:'planning',title:'Committee meeting',when:'2026-12-15T18:00',venue:'South B Community Hall, Nairobi',details:'We will agree on the budget, transport and arrangements in Dunga.'},
- {id:'dunga',title:'Family harambee',when:'2026-12-16T17:30',venue:'South B Community Hall, Nairobi',details:'Join us for tea, memories and fundraising for the journey home.',goal:'fund'},
- {id:'vigil',title:'Evening prayers',when:'2026-12-17T18:00',venue:'Family residence, South B, Nairobi',details:'We will pray together before Friday’s departure.'},
- {id:'cortege',title:'Cortege to Kisumu',when:'2026-12-18T06:00',venue:'St. Mark’s Chapel, Nairobi',details:'Arrive by 5:30 am. The bus leaves with the cortege for Dunga, Kisumu.',goal:'circle'}]
+ {id:'planning',title:'Committee meeting',when:at(0,'18:00'),venue:'South B Community Hall, Nairobi',details:'We will agree on the budget, transport and arrangements in Dunga.'},
+ {id:'dunga',title:'Family harambee',when:at(1,'17:30'),venue:'South B Community Hall, Nairobi',details:'Join us for tea, memories and fundraising for the journey home.',goal:'fund'},
+ {id:'vigil',title:'Evening prayers',when:at(2,'18:00'),venue:'Family residence, South B, Nairobi',details:'We will pray together before Thursday’s departure.'},
+ {id:'cortege',title:'Cortege to Kisumu',when:at(3,'06:00'),venue:'St. Mark’s Chapel, Nairobi',details:'Arrive by 5:30 am. The bus leaves with the cortege for Dunga, Kisumu.',goal:'circle'}]
  })
 }
 function kenyaTime(value){
@@ -300,7 +306,7 @@ function simulate(row){
 }
 function demo(){
  const p=page('Jasper Otieno Ouma',null)
- Object.assign(p,{published:true,open:true,years:'1948 — 2026',location:'Kisumu, Kenya',story:'Jasper knew the lake by the sound of the water against his boat. For more than forty years, he set out from Dunga Beach before sunrise, often with a young apprentice beside him.\n\nAt home, there was always room for one more chair at his table. His children and grandchildren remember his quiet humour, his old radio and the way he made time for every visitor.',service:'Friday, 18 December · 10:00 am\nSt. Mark’s Chapel, Kisumu',burial:'Saturday, 19 December · 2:00 pm\nFamily home, Dunga',directions:'Meet at the chapel gate for transport to the family home.',programme:'9:00 am   Arrival of family and friends\n10:00 am   Memorial service\n11:30 am   Tributes and prayers\n1:00 pm   Lunch together',updates:'The family bus will leave the chapel at noon on Saturday.',goals:[{id:'fund',name:'Funeral expenses',target:250000},{id:'nets',name:'Fishing nets for an apprentice',target:40000,legacy:true}],tributes:[{author:'Achieng',text:'You taught me to mend a net before I could cast one. I still hear your laugh every morning on the water.',state:'Featured'}]})
+ Object.assign(p,{published:true,open:true,years:'1948 — 2026',location:'Kisumu, Kenya',story:'Jasper knew the lake by the sound of the water against his boat. For more than forty years, he set out from Dunga Beach before sunrise, often with a young apprentice beside him.\n\nAt home, there was always room for one more chair at his table. His children and grandchildren remember his quiet humour, his old radio and the way he made time for every visitor.',goals:[{id:'fund',name:'Funeral expenses',target:250000},{id:'nets',name:'Fishing nets for an apprentice',target:40000,legacy:true}],tributes:[{author:'Achieng',text:'You taught me to mend a net before I could cast one. I still hear your laugh every morning on the water.',state:'Featured'}]})
  for(const [goal,amounts] of [['fund',[5000,2500,15000,20000,20000,100000]],['nets',[2000,500,1500,3000,2000,3000]]]){
  const names=['Grace Akinyi','Anonymous','Peter Otieno','Mary Wanjiru','Joseph Mwangi','Atieno & family']
  amounts.forEach((amount,i)=>{
@@ -507,16 +513,19 @@ async function enableTreasurer(p,b){
  return true
 }
 async function verifyRecipient(p,b){
+ if(b.phoneFirst!==undefined||b.phoneSecond!==undefined||b.riskAccepted)check(validNumberConfirmation(b.phoneFirst,b.phoneSecond,p.contact.number),'The numbers don’t match. Correct both entries to match the saved number.',400)
  let match
  try{
  match=await lookupB2cRecipient(p.contact.number,{env:{...process.env,DARAJA_ENVIRONMENT:'production'},expectedName:p.contact.name})
  }catch(error){
+ check(error.recipientLookupCode!=='number_mismatch','Safaricom returned a different number. Correct the M-Pesa number and try again.',409)
  check(mayUsePayoutNumberFallback(error),'Safaricom could not confirm this recipient. Check their details.',409)
  if(!b.riskAccepted)return 'fallback'
  check(b.riskAccepted===true&&validNumberConfirmation(b.phoneFirst,b.phoneSecond,p.contact.number),'Enter the saved number in +254 format first and 07 or 01 format second. Both must match.',400)
  return 'self_confirmed'
  }
- check(match.verified&&match.nameMatches,'Registered name mismatch. Correct the treasurer details.',409)
+
+ check(match.verified&&match.nameMatches,'The registered name doesn’t match. Check the name and number.',409)
  return 'provider'
 }
 async function dispatch(slug,p,revision,b,automatic=false,settings){
@@ -701,7 +710,7 @@ export default async function handler(req,res){
  // Demo bids contribute directly to the funeral fund.
  for(const [song,amount,publicName,dedication,artist] of [['Amazing Grace',7500,'Choir & friends','For all those Sunday mornings.'],['Mungu Atukuzwe',4800,'Lakeview neighbours','We still hear you singing in the boat.'],['Malaika',3500,'Auntie Rose','For our evenings on the veranda.','Fadhili William'],['Kuliko Jana',2800,'The cousins','','Sauti Sol'],['Kisumu 100',2500,'Dunga friends','','Suzanna Owiyo'],['It Is Well',1700,'Grace','','Traditional'],['Daima',1500,'Nairobi neighbours','','Eric Wainaina'],['Stand by Me',950,'Ken','','Ben E. King'],['What a Wonderful World',800,'Auma family','','Louis Armstrong']])p.ledger.push({id:id(),goal:p.goals[0].id,artist:artist||(song==='Amazing Grace'?'Traditional':'St. Mark’s Choir'),song,amount,publicName,dedication,status:'Confirmed',event:'sample-'+song})
  for(const [id,name,unit,unitName,target,description,amount] of [['mile','Nairobi to Kisumu',100,'kilometre',35000,'Sponsor a kilometre of the journey home. Invite a friend to cover the next stretch.',12800],['years','A light for every year',250,'year',19500,'Choose a year you spent together. Help light 78 candles for Jasper’s 78 years.',6250]]){p.goals.push({id,name,unit,unitName,target,description});p.ledger.push({id:id+'-gift',goal:id,amount,publicName:'Family friends',status:'Confirmed',event:'sample-'+id})}
- for(const g of [{id:'circle',name:'Friends of Dunga',target:50000,unit:500,unitName:'friend',description:'100 friends giving KSh 500 each can cover the family’s travel costs.'},{id:'meal',name:'Share a meal',unitName:'meal',target:30000,unit:300,description:'Sponsor lunch for guests coming to the service.'}])if(!p.goals.some(x=>x.id===g.id))p.goals.push(g)
+ for(const g of [{id:'flowers',name:'Flowers of remembrance',target:15000,unit:1500,unitName:'bouquet',description:'Help the family arrange flowers for the service.'},{id:'bus',name:'Bring the family home',target:40000,unit:1000,unitName:'seat',description:'Sponsor a bus seat from Nairobi to Kisumu.'},{id:'circle',name:'Friends of Dunga',target:50000,unit:500,unitName:'friend',description:'100 friends giving KSh 500 each can cover the family’s travel costs.'},{id:'meal',name:'Share a meal',unitName:'meal',target:30000,unit:300,description:'Sponsor lunch for guests coming to the service.'}])if(!p.goals.some(x=>x.id===g.id))p.goals.push(g)
  }
  const deadline=effective(p), closed=!!deadline&&Date.now()>=Date.parse(deadline+'+03:00')
  if(a==='give'&&b.pay===false)check(!closed,'New pledges have closed.',409)
