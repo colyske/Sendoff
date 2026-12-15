@@ -36,7 +36,7 @@ const server=createServer(async(req,res)=>{
  res.setHeader('Content-Type','application/json');res.end(JSON.stringify(o))}
  return handler(req,res)
  }
- const type={'/doves.svg':'image/svg+xml','/tariff.mjs':'text/javascript','/app.js':'text/javascript','/style.css':'text/css','/lake.svg':'image/svg+xml','/shore.jpg':'image/jpeg','/daniel.jpg':'image/jpeg'}[req.url]
+ const type={'/doves.svg':'image/svg+xml','/tariff.mjs':'text/javascript','/app.js':'text/javascript','/style.css':'text/css','/lake.svg':'image/svg+xml','/sunset.jpg':'image/jpeg','/daniel.jpg':'image/jpeg'}[req.url]
  if(type&&!existsSync('public'+req.url)){res.writeHead(404);return res.end()}
  res.setHeader('Content-Type',type||'text/html')
  const legal=['/terms','/privacy'].includes(req.url)

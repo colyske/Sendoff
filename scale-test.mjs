@@ -69,6 +69,18 @@ await call('treasurer',setup,200,undefined,true)
 assert.equal(row.payload.automatic.verification,'provider')
 await call('publish',{},200,undefined,true)
 const goal=row.payload.goals[0].id
+assert.equal(row.payload.goals.length,1)
+const medical={medical:true,title:'Medical bills',description:'Hospital costs',target:30000}
+await call('goal',medical,403)
+await call('goal',medical,200,undefined,true)
+await call('goal',medical,409,undefined,true)
+const target=(await call('read')).goals.find(g=>g.medical)
+assert.equal(target.target,30000)
+await call('give',{goal:target.id,amount:500,donor:'Supporter',pay:false})
+const afterPledge=(await call('read')).goals
+assert.equal(afterPledge[0].pledged,0)
+assert.equal(afterPledge[1].pledged,500)
+assert.equal(afterPledge[1].raised,0)
 await call('approveAccount',{},403)
 row.payload.ledger=Array.from({length:5000},(_,i)=>({id:randomUUID(),goal,status:'Pledged',amount:10,publicName:'Guest '+i}))
 await call('give',{goal,amount:100,donor:'Test',pay:false})

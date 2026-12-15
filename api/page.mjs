@@ -297,6 +297,7 @@ function addEvent(p,b){
  else{check(p.events.length<40);p.events.push(e)}
  p.events.sort((a,b)=>a.when.localeCompare(b.when))
 }
+function medicalGoal(target){return {id:id(),medical:true,name:'Medical bills',target:money(target),description:'Help the family settle outstanding hospital and treatment costs.'}}
 function page(name,chair){return {name,chair,open:false,published:false,goals:[],ledger:[],audit:[],tributes:[],hidden:[]}}
 function simulate(row){
  // Provider fixture lives only on the server. No client result or amount is trusted.
@@ -635,6 +636,7 @@ export default async function handler(req,res){
  draft.milestone=milestone(b.milestone??10)
  draft.open=true
  draft.goals.push({id:id(),name:'Funeral expenses',target:money(b.target||250000)})
+ if(b.medicalTarget!=null)draft.goals.push(medicalGoal(b.medicalTarget))
  if(!await enableTreasurer(draft,b))return res.json({fallback:true})
  await db(slug,0,draft)
  setSession(token);return res.json({})
@@ -707,6 +709,31 @@ export default async function handler(req,res){
  p.tributes.push({state:'Approved',author:'Peter',text:'He taught me to read the wind before I learned to row. Every apprentice got a place in his boat.'},{state:'Approved',author:'Atieno',text:'I will miss the little whistle that told us he was almost home, and all the stories that came with supper.'})
  }
  if(slug==='daniel'){
+ const bill={...medicalGoal(350000),id:'hospital'}
+ p.goals.splice(1,0,bill)
+ p.ledger.push({id:id(),goal:bill.id,amount:75000,publicName:'Neighbours in South B',status:'Confirmed',event:'sample-hospital'},{id:id(),goal:bill.id,amount:15000,publicName:'The Otieno family',status:'Pledged'})
+ for(const [author,text] of [
+ ['Wanjiru','Jasper knew every neighbour by name. He even remembered the day my youngest started school.'],
+ ['Sam','You taught me to tie a proper knot. I still check it twice, just as you did.'],
+ ['Naliaka','Our Wednesday walks will feel different without your stories.'],
+ ['Kevin','You showed up at the bus stop at five in the morning so I wouldn’t have to travel alone.'],
+ ['Mama Joy','There was always a little extra tea in your pot.'],
+ ['Akinyi','I hear your laugh whenever the cousins get together.'],
+ ['Otis','You trusted me with the boat before I trusted myself. Thank you.'],
+ ['Ruth','I keep the recipe for your fish stew tucked inside my cookbook.'],
+ ['Daniel','The first person to welcome me to South B. I will do that for the next neighbour.'],
+ ['Nyambura','You made room for my children in the front row at choir practice.'],
+ ['Moses','I still have the radio we fixed together one rainy afternoon.'],
+ ['Lilian','You taught us to listen until the quietest person in the room had spoken.'],
+ ['Ochieng','Every time I mend a net, I remember the patience you had with me.'],
+ ['Esther','Rest gently, Uncle. Your chair by the window will always be yours.'],
+ ['Kamau','Our morning chess games taught me to slow down and look again.'],
+ ['Tom','The drive to Kisumu always went faster with your songs.'],
+ ['Faith','Thank you for coming to every school concert, even on the busiest days.'],
+ ['Miriam','I will miss the way you whistled as you opened the gate.'],
+ ['Ali','My first pay packet came from a job you helped me find. I have never forgotten.'],
+ ['Beatrice','When I moved house you arrived with a hammer, a loaf of bread and the whole afternoon to spare.']
+ ])p.tributes.push({author,text,state:'Approved'})
  // Demo bids contribute directly to the funeral fund.
  for(const [song,amount,publicName,dedication,artist] of [['Amazing Grace',7500,'Choir & friends','For all those Sunday mornings.'],['Mungu Atukuzwe',4800,'Lakeview neighbours','We still hear you singing in the boat.'],['Malaika',3500,'Auntie Rose','For our evenings on the veranda.','Fadhili William'],['Kuliko Jana',2800,'The cousins','','Sauti Sol'],['Kisumu 100',2500,'Dunga friends','','Suzanna Owiyo'],['It Is Well',1700,'Grace','','Traditional'],['Daima',1500,'Nairobi neighbours','','Eric Wainaina'],['Stand by Me',950,'Ken','','Ben E. King'],['What a Wonderful World',800,'Auma family','','Louis Armstrong']])p.ledger.push({id:id(),goal:p.goals[0].id,artist:artist||(song==='Amazing Grace'?'Traditional':'St. Mark’s Choir'),song,amount,publicName,dedication,status:'Confirmed',event:'sample-'+song})
  for(const [id,name,unit,unitName,target,description,amount] of [['mile','Nairobi to Kisumu',100,'kilometre',35000,'Sponsor a kilometre of the journey home. Invite a friend to cover the next stretch.',12800],['years','A light for every year',250,'year',19500,'Choose a year you spent together. Help light 78 candles for Jasper’s 78 years.',6250]]){p.goals.push({id,name,unit,unitName,target,description});p.ledger.push({id:id+'-gift',goal:id,amount,publicName:'Family friends',status:'Confirmed',event:'sample-'+id})}
@@ -832,7 +859,7 @@ export default async function handler(req,res){
  const old=p.goals.find(g=>g.id===b.id)
  check(old)
  Object.assign(old,goal)
- }else{check(p.goals.length<30);p.goals.push({...goal,id:id()})}
+ }else{check(p.goals.length<30);if(b.medical===true)check(!p.goals.some(g=>g.medical),'This fund already exists. Edit the existing goal.',409);p.goals.push({...goal,medical:b.medical===true,id:id()})}
  break
  }
  case 'unpublish':p.published=false;break
