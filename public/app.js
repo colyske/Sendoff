@@ -49,11 +49,12 @@ const features=[
  [svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M5 9L9 10M5 13L9 14M15 10L19 9M15 14L19 13',32),'Keep their memory alive','Friends and family can leave a tribute for free. When fundraising ends, the same link stays open as a memorial.']
 ]
 const start=btn('start','Create a memorial'+arrow,'solid')
-const sample=`<a class="line pill" href="/m/jasper">${openBook} View example</a>`
+const showcase=hosted?'https://jasper.sendoff.site/':'/m/jasper'
+const sample=`<a class="line pill" href="${showcase}">${openBook} View example</a>`
 const committee=btn('home',userIcon+' Manage','committee')
 function home(){
  document.title='Sendoff · Family memorials in Kenya'
- tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="/m/jasper">Example memorial</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
+ tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="${showcase}">Example memorial</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
  $('.menu').setAttribute('aria-label','Menu')
  main.innerHTML=`<div class=land><div class=container>
  <div class=lead><small>${sprig} For families in Kenya</small>
@@ -61,7 +62,7 @@ function home(){
  <p>Organise funeral pledges, share the programme and gather tributes on one page your family can keep.</p>
  <div class=actions>${start}${sample}</div>
  <div class=hint>${svg('M6 10H18V21H6ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',16)} Unlisted by default <i>·</i> Easy to share on WhatsApp</div></div>
- <a class=sample href="/m/jasper"><img src="/daniel.jpg" alt=""><div><small>Example memorial</small><strong>Jasper Otieno Ouma</strong>1948 – 2026</div><span>↗</span></a>
+ <a class=sample href="${showcase}"><img src="/daniel.jpg" alt=""><div><small>Example memorial</small><strong>Jasper Otieno Ouma</strong>1948 – 2026</div><span>↗</span></a>
  </div></div>
  <div class="container steps" id=how><small>How it works</small><h2>One place for everyone <em>to come together.</em></h2><div class=three>${features.map(([s,t,d])=>`<div>${s}<h3>${t}</h3><p>${d}</p></div>`).join('')}</div>${start}<p class=fine>Pledges are open. Verified pages also accept M-Pesa.</p></div>
  <div class=questions id=faq><div class=container><h2>Questions families ask</h2>${[
@@ -70,7 +71,7 @@ function home(){
  ['How does giving work?','Fundraising starts with a funeral fund. Gold shows public pledges. Green is reserved for confirmed payments. Contributors can hide their names. M-Pesa opens after treasurer verification.'],
  ['Can we keep the memorial after the funeral?','Yes. Stop fundraising and hide the programme when you are ready. The story, photographs and family-approved tributes stay at the same address.']
  ].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div>
- <footer class=container>Sendoff · Kenya <a href="/m/jasper">Explore Jasper’s memorial →</a></footer>`
+ <footer class=container>Sendoff · Kenya <a href="${showcase}">Explore Jasper’s memorial →</a></footer>`
  if(['#how','#faq'].includes(location.hash))$(location.hash).scrollIntoView()
 }
 const local=location.hostname==='127.0.0.1'||location.hostname==='localhost'
@@ -540,7 +541,7 @@ async function act(a){
  if(cmd==='kit')return editGoal('',kits[id])
  if(cmd==='close')return dialog.close()
  if(cmd==='home')return account()
- if(cmd==='menu')return modal('Sendoff',`<a class=row href="/m/jasper">Example memorial ↗</a><a class=row href="#how">How it works</a><a class=row href="#faq">FAQs</a>${committee}${start}`)
+ if(cmd==='menu')return modal('Sendoff',`<a class=row href="${showcase}">Example memorial ↗</a><a class=row href="#how">How it works</a><a class=row href="#faq">FAQs</a>${committee}${start}`)
  if(cmd==='start')return setup()
  if(cmd==='music')return music()
  if(cmd==='share')return modal('Share memorial',shareBody())
