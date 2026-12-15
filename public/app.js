@@ -77,7 +77,7 @@ const showcase=hosted?'https://jasper.sendoff.site/':'/m/jasper'
 const committee=btn('home',userIcon+' Manage','committee')
 function footer(q){
  const top=btn('top','↑ Back to top','rise')
- return `<footer class=shoreline><div class=container><div class=closing><div><a class=signature href="${base}">${sprig} Sendoff</a><h2>${q?'In loving memory of<br><em>'+esc(q.name)+'</em>':'Together for the journey.<br><em>Always in our hearts.</em>'}</h2></div><div class=footLinks>${q?btn('Overview','Memorial')+(q.goals.length?btn('Give','Give in their memory'):'')+(!preview?btn('share','Share this page ↗'):''):'<a href="'+showcase+'">Visit Jasper’s memorial ↗</a><a href="#how">How it works</a><a href="#faq">Common questions</a>'}</div></div>
+ return `<footer class=shoreline><div class=container><div class=closing><div><a class=signature href="${base}"><img class="brand-logo" src="/sendoff-logo.webp" alt="Sendoff" width="720" height="221"></a><h2>${q?'In loving memory of<br><em>'+esc(q.name)+'</em>':'Together for the journey.<br><em>Always in our hearts.</em>'}</h2></div><div class=footLinks>${q?btn('Overview','Memorial')+(q.goals.length?btn('Give','Give in their memory'):'')+(!preview?btn('share','Share this page ↗'):''):'<a href="'+showcase+'">Visit Jasper’s memorial ↗</a><a href="#how">How it works</a><a href="#faq">Common questions</a>'}</div></div>
  <div class=footBase><span>Made in Kenya · Aster Azure Ltd</span><div>${legal} · <a href="mailto:info.asterazure@gmail.com">Contact</a></div>${top}</div></div></footer>`
 }
 function home(){

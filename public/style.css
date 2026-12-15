@@ -377,3 +377,13 @@ article.memory{border:1px solid #dfdfd4;background:#fffcf2;margin:0 0 12px;paddi
  .steps .three>li{padding:18px 4%;border:none;border-top:1px solid var(--rule)}
  .steps .three>li p{margin-bottom:0}
 }
+
+/* Sendoff brand */
+.brand-logo{display:block;height:auto;max-width:100%;object-fit:contain;border:0;border-radius:0;margin:0}
+.brand{min-width:0;flex:0 1 152px}
+.brand .brand-logo{width:100%}
+.shoreline .signature{padding:7px 11px;background:#fcfaf4;border-radius:10px}
+.signature .brand-logo{width:116px}
+@media(max-width:760px){
+ .brand{flex-basis:clamp(92px,30vw,128px)}
+}
