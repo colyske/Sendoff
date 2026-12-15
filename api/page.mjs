@@ -1,0 +1,739 @@
+import {b2cFee,maxTransfer} from '../public/tariff.mjs'
+import {randomUUID as id,createHash,scrypt} from 'node:crypto'
+const derive=(password,salt)=>new Promise((resolve,reject)=>{
+ check(typeof password==='string'&&password.trim().length>=12&&password.length<=128,'Use 12–128 characters for the manager password',400)
+ scrypt(password,salt,64,(err,key)=>err?reject(err):resolve(key.toString('hex')))
+})
+import {isSubdomainSlug} from '../routing.mjs'
+import {mayUsePayoutNumberFallback,validNumberConfirmation,configured,origin,stk,oauthToken,paymentRequest,submitPayment,validConversation,lookupB2cRecipient,verifyProviderPayment} from '../daraja.mjs'
+const hash=x=>createHash('sha256').update(String(x)).digest('hex')
+function check(ok,message='Access denied',status=403){if(!ok)throw {message,status}}
+function str(x,n=3000,required=false){
+ check(typeof x==='string'&&x.length<=n&&(!required||x.trim()),'Check the required fields and length',400)
+ return x.trim()
+}
+function money(x){check(Number.isSafeInteger(x)&&x>0&&x<=100000000,'Enter whole Kenyan shillings',400);return x}
+const now=()=>new Date().toISOString()
+async function db(slug,revision,payload){
+ const key=process.env.SENDOFF_KEY?.trim()
+ const method=!payload?'GET':revision?'PATCH':'POST'
+ const r=await fetch('https://dwxupaacuirfilcvugao.supabase.co/rest/v1/memorials'+(method==='POST'?'':'?slug=eq.'+slug+(revision?'&revision=eq.'+revision:'')),{
+ method,headers:{apikey:key,...(key?.startsWith('ey')?{Authorization:'Bearer '+key}:{}),'Content-Type':'application/json',Prefer:'return=representation'},
+ body:payload?JSON.stringify({slug,revision:(revision||0)+1,payload}):undefined})
+ check(r.status!==409,'Address already used',409)
+ check(r.ok,'Storage unavailable',503)
+ const [row]=await r.json()
+ check(!payload||row,'Page changed. Refresh and try again.',409)
+ return row
+}
+import {local,hosted} from '../owner-access.mjs'
+function assignTreasurer(p,b){
+ const name=str(b.treasurerName,100,true).replace(/\s+/g,' ')
+ const phone=str(b.phone,25,true).replace(/[\s()-]/g,'').replace(/^(?:\+254|254|0)/,'')
+ check(/^\p{L}[\p{L}.'’-]*(?: \p{L}[\p{L}.'’-]*)+$/u.test(name),'Enter the treasurer’s full names',400)
+ check(/^[17]\d{8}$/.test(phone),'Enter a Kenyan mobile number such as 0712 345 678',400)
+ check(b.approve===true,'Approve the receiving number',400)
+ p.contact={name,number:'+254'+phone}
+ const to=name+' · '+p.contact.number
+ p.audit.push({actor:'Website Manager',at:now(),from:p.recipient||'Unset',to})
+ p.recipient=to
+
+}
+async function policy(){
+ const row=await db('owner')
+ return row||{revision:0,payload:{bps:200,changes:[]}}
+}
+function applyFee(row,bps){
+ if(row.event&&row.feeMinor===undefined){
+ row.bps=bps
+ row.feeMinor=Math.round(row.amount*bps/100)
+ row.netMinor=row.amount*100-row.feeMinor
+ }
+}
+function effective(p){
+ if(p.deadline)return p.deadline
+ if(!p.burialAt)return ''
+ // Both values use the same Nairobi wall clock, so subtraction preserves the time.
+ return new Date(Date.parse(p.burialAt+'Z')-86400000).toISOString().slice(0,16)
+}
+function grant(members,b,allowed){
+ check(allowed.includes(b.role)&&members.length<50)
+ const token=id()
+ members.push({id:id(),name:str(b.label,70,true),role:b.role,digest:hash(token),at:now()})
+ return token
+}
+const membersView=members=>members.map(({digest,...m})=>m)
+async function register(role){
+ const key=process.env.SENDOFF_KEY?.trim()
+ const report=[]
+ for(let offset=0;;offset+=50){
+ const response=await fetch('https://dwxupaacuirfilcvugao.supabase.co/rest/v1/memorials?select=slug,production:payload->production,testCompleted:payload->testCompleted,automatic:payload->automatic,name:payload->>name,published:payload->published,open:payload->open,recipient:payload->>recipient,approved:payload->>approved,transfers:payload->transfers,ledger:payload->ledger&slug=not.in.(owner,daniel)&order=slug&limit=50&offset='+offset,{headers:{apikey:key,...(key?.startsWith('ey')?{Authorization:'Bearer '+key}:{})}})
+ check(response.ok,'Cannot load memorials',503)
+ const batch=await response.json()
+ for(const row of batch){ if(!row.production)continue
+ const item={testCompleted:row.testCompleted,slug:row.slug,name:row.name,published:row.published,open:row.open}
+ if(role!=='Admin'){
+ const sum=fn=>(row.ledger||[]).reduce((v,r)=>v+fn(r),0)
+ item.paid=sum(r=>r.status==='Confirmed'?r.amount:0)
+ item.fees=sum(r=>r.feeMinor||0)/100
+ item.pledged=sum(r=>r.status==='Pledged'?r.amount:0)
+ }
+ if(role==='Owner')item.collections=(row.ledger||[])
+ .filter(r=>r.status==='Confirmed'&&r.event)
+ .map(({amount,feeMinor,netMinor,bps,confirmed,checkout})=>({amount,feeMinor,netMinor,bps,confirmed,checkout}))
+ if(role==='Owner')Object.assign(item,{recipient:row.recipient,automatic:!!row.automatic,live:enabled(row),balance:balance(row),transfers:(row.transfers||[]).map(safeTransfer),pending:(row.ledger||[]).filter(pending).map(r=>({id:r.id,payment:r.payment,amount:r.amount}))})
+ report.push(item)
+ }
+ if(batch.length<50)return report
+ }
+}
+
+async function financeDb(path,body,method='POST'){
+ const key=process.env.SENDOFF_KEY?.trim()
+ check(key,'Production storage required',403)
+ const r=await fetch('https://dwxupaacuirfilcvugao.supabase.co/rest/v1/'+path,{
+ method,headers:{apikey:key,...(key.startsWith('ey')?{Authorization:'Bearer '+key}:{}),'Content-Type':'application/json',Prefer:'return=representation'},
+ body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(12000)})
+ check(r.ok,'Finance service unavailable. Refresh before retrying.',503)
+ return r.json()
+}
+async function platformPage(role,b){
+ if(!process.env.SENDOFF_KEY)return {register:await register(role)}
+ const section=b.section||'Overview'
+ check(['Overview','Memorials','Contributions','Payouts','Withdrawals','Staff','Fees','Audit'].includes(section))
+ check(section!=='Withdrawals'||role==='Owner')
+ check(role!=='Admin'||['Overview','Memorials','Payouts'].includes(section))
+ const filter_by=b.filter||'All',idx=b.index??0
+ check(Number.isSafeInteger(idx)&&idx>=0&&idx<=1000000&&['All','Pending','Review','Paid','Sending','Confirmed','Failed','Pledged'].includes(filter_by))
+ const data=await financeDb('rpc/sendoff_dashboard',{section,idx,filter_by})
+ if(role!=='Owner'){
+ delete data.destination
+ for(const k of ['reserved','withdrawn','withdrawalCost','blocked'])delete data.metrics[k]
+ if(role==='Admin'){
+ const {memorials,published,raising,held,payouts}=data.metrics
+ data.metrics={memorials,published,raising,held,payouts}
+ }
+ data.records=data.records.map(x=>section==='Memorials'?{name:x.name,slug:x.slug,open:x.open,published:x.published}:
+ role==='Admin'?{slug:x.slug,name:x.name,occurred:x.occurred,state:x.state,id:x.id}:{...x,recipient:undefined})
+ }
+ if(section==='Memorials'){data.register=data.records;delete data.records}
+ else data.register=[]
+ return data
+}
+const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
+async function withdrawFees(b){
+ check(configured()&&b.confirm===true&&typeof b.request==='string'&&uuidPattern.test(b.request))
+ const amount=money(b.amount)
+ check(amount<=250000&&b.fee===b2cFee(amount),'Check the withdrawal amount and fee',400)
+ const [wallet]=await financeDb('sendoff_wallet?select=msisdn&singleton=eq.true',undefined,'GET')
+ check(wallet&&b.destination==='•••• '+wallet.msisdn.slice(-4),'Refresh the saved destination',409)
+ const env={...process.env,SENDOFF_ORIGIN:origin},token=nonce()
+ const t={id:b.request,slug:'owner',msisdn:wallet.msisdn,amount_minor:amount*100,shortcode:env.DARAJA_SHORTCODE,command_id:'BusinessPayment'}
+ const request=paymentRequest(t,token,env.DARAJA_B2C_SECURITY_CREDENTIAL,env)
+ const access=await oauthToken()
+ const reserved=await financeDb('rpc/sendoff_reserve',{wid:t.id,kes:amount,proof:hash(token),destination:t.msisdn})
+ check(reserved===true,'Insufficient available fees, duplicate request or another withdrawal is pending. Refresh withdrawals.',409)
+ let result
+ try{result=await submitPayment(request,access,{env})}catch{}
+ const status=result?'Pending':'Review'
+ await financeDb('sendoff_withdrawals?id=eq.'+t.id+'&status=eq.Sending',{...result,status},'PATCH')
+ return {status,id:t.id}
+}
+async function withdrawalResult({kind,ref,token},body){
+ check(['result','timeout'].includes(kind)&&typeof ref==='string'&&uuidPattern.test(ref)&&typeof token==='string')
+ const path='sendoff_withdrawals?id=eq.'+ref
+ const [t]=await financeDb(path,undefined,'GET')
+ check(t&&t.digest===hash(token)&&t.conversation_id&&t.originator_id&&body.Result?.ConversationID===t.conversation_id&&body.Result.OriginatorConversationID===t.originator_id)
+ if(t.status!=='Paid'){
+ const update=transferOutcome(t,kind,body.Result)
+ await financeDb(path+'&status=neq.Paid',update,'PATCH')
+ }
+ return {ResultCode:0,ResultDesc:'Accepted'}
+}
+function transferOutcome(t,kind,r){
+ const params=r.ResultParameters?.ResultParameter
+ const param=k=>Array.isArray(params)?params.find(x=>x.Key===k)?.Value:undefined
+ if(kind==='result'&&String(r.ResultCode)==='0'&&Number(param('TransactionAmount'))===t.amount_minor/100&&
+ typeof r.TransactionID==='string'&&/^[A-Z0-9]{8,20}$/.test(r.TransactionID)&&
+ (!param('TransactionReceipt')||param('TransactionReceipt')===r.TransactionID)&&
+ (!param('ReceiverPartyPublicName')||String(param('ReceiverPartyPublicName')).split(' ')[0]===t.msisdn)){
+ return {status:'Paid',receipt:r.TransactionID,completed:now()}
+ }
+ return {status:'Review'}
+}
+async function refreshSettlement(b,role){
+ check(typeof b.memorial==='string'&&isSubdomainSlug(b.memorial)&&typeof b.ref==='string'&&uuidPattern.test(b.ref))
+ const slug=b.memorial,p=(await db(slug))?.payload
+ check(p?.production)
+ if(b.collection===true){
+ check(role!=='Admin')
+ const row=p.ledger.find(x=>x.id===b.ref&&x.payment==='Pending')
+ check(row,'Payment already updated. Refresh the list.',409)
+ return reconcile(slug,row)
+ }
+ const t=p.transfers?.find(x=>x.id===b.ref)
+ check(t)
+ if(t.status==='Paid'&&authorized(p)&&maxTransfer(balance(p)))await wake(slug)
+ const current=(await db(slug)).payload.transfers.find(x=>x.id===b.ref)
+ return {status:current.status}
+}
+
+async function ownerRequest(a,key,b){
+ check(typeof key==='string'&&key.length>=32)
+ const {payload,revision}=await policy()
+ const staff=payload.staff??=[]
+ const role=hash(key)===(process.env.SENDOFF_KEY?hosted:local)?'Owner':staff.find(m=>m.digest===hash(key))?.role
+ check(role)
+ if(a==='withdrawFees'){check(role==='Owner');return withdrawFees(b)}
+ if(a==='refreshSettlement')return refreshSettlement(b,role)
+ if(a==='checkTariffs'){
+ check(role==='Owner'&&configured()&&process.env.SENDOFF_KEY)
+ return {states:await monitorTariffs()}
+ }
+ if(a==='refreshPayouts'){
+ check(configured()&&process.env.SENDOFF_KEY)
+ const ready=await financeDb('rpc/sendoff_ready_payouts',{})
+ await Promise.all(ready.map(x=>wake(x.slug)))
+ return {checked:ready.length}
+ }
+ if(a!=='owner'){
+ check(role!=='Admin')
+ check(b.revision===revision,'Refresh before changing settings.',409)
+ let token
+ if(a==='setFee'){
+ check(role==='Owner')
+ check(Number.isInteger(b.bps)&&b.bps>=0&&b.bps<=10000,'Choose a percentage between 0 and 100',400)
+ payload.changes.unshift({at:now(),from:payload.bps,to:b.bps})
+ payload.bps=b.bps
+ }else{
+ const allowed=role==='Owner'?['SuperAdmin','Admin']:['Admin']
+ if(a==='staffAdd')token=grant(staff,b,allowed)
+ else{
+ const m=staff.find(m=>m.id===b.id)
+ check(a==='staffRemove'&&m&&allowed.includes(m.role))
+ payload.staff=staff.filter(x=>x!==m)
+ }
+ const m=token?staff.at(-1):staff.find(x=>x.id===b.id)
+ ;(payload.accessLog??=[]).unshift({at:now(),label:m.name,role:m.role,action:token?'Granted':'Revoked'})
+ }
+ await db('owner',revision,payload)
+ if(a!=='setFee')return {token}
+ }
+ const info={role,revision:a==='setFee'?revision+1:revision,...await platformPage(role,b)}
+ if(role==='Admin')return info
+ if(role==='Owner'&&process.env.SENDOFF_KEY){
+ const record=await db('system_tariffs')
+ if(record)info.tariffs={at:record.payload.at,states:record.payload.observations.map(x=>x.state)}
+ }
+ return {...info,staff:membersView(staff),bps:payload.bps,changes:payload.changes,accessLog:payload.accessLog||[]}
+}
+function journey(p){
+ Object.assign(p,{
+ location:'Nairobi & Kisumu, Kenya',
+ story:'Jasper grew up in Dunga, Kisumu, where his father taught him to read the wind on Lake Victoria. He later settled in Nairobi, where he lived for more than thirty years until his death. He always kept a spare chair at his table for someone just arriving from home.\n\nEach visit to Dunga began before sunrise. Jasper would mend nets with the younger fishers and take an apprentice out on the water. His family will bring him home to rest by the lake.',
+ service:'Thursday, 17 December · 10:00 am\nSt. Mark’s Chapel, Nairobi',
+ burial:'Family home, Dunga, Kisumu',
+ burialAt:'2026-12-19T14:00',deadline:'',
+ directions:'In Nairobi, meet at the chapel gate on Friday at 5:30 am. The cortege leaves at 6:00 am for Kisumu via Nakuru and Kericho. In Kisumu, family ushers will meet guests at Dunga Beach and guide them to the homestead.',
+ programme:'Thursday, 17 December · Nairobi\n10:00 am   Memorial service at St. Mark’s Chapel\n\nFriday, 18 December · Nairobi to Kisumu\n5:30 am   Assemble at the chapel\n6:00 am   Cortege departs for Kisumu\n4:00 pm   Family welcome at Dunga\n\nSaturday, 19 December · Dunga, Kisumu\n9:00 am   Guests arrive at the family home\n10:00 am   Funeral service and tributes\n2:00 pm   Burial at the homestead\n3:00 pm   Lunch together',
+ updates:'The family bus will travel with the cortege from Nairobi to Kisumu on Friday. Please confirm your seat with the transport coordinator at the Wednesday harambee.',
+ events:[
+ {id:'planning',title:'Committee meeting',when:'2026-12-15T18:00',venue:'South B Community Hall, Nairobi',details:'We will agree on the budget, transport and arrangements in Dunga.'},
+ {id:'dunga',title:'Family harambee',when:'2026-12-16T17:30',venue:'South B Community Hall, Nairobi',details:'Join us for tea, memories and fundraising for the journey home.',goal:'fund'},
+ {id:'vigil',title:'Evening prayers',when:'2026-12-17T18:00',venue:'Family residence, South B, Nairobi',details:'We will pray together before Friday’s departure.'},
+ {id:'cortege',title:'Cortege to Kisumu',when:'2026-12-18T06:00',venue:'St. Mark’s Chapel, Nairobi',details:'Arrive by 5:30 am. The bus leaves with the cortege for Dunga, Kisumu.',goal:'circle'}]
+ })
+}
+function kenyaTime(value){
+ if(!value)return ''
+ const stamp=str(value,16,true)
+ const date=new Date(stamp+'Z')
+ check(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(stamp)&&Number.isFinite(+date)&&date.toISOString().slice(0,16)===stamp,'Choose a valid date and time',400)
+ return stamp
+}
+function addEvent(p,b){
+ const e={id:b.id||id(),title:str(b.title,85,true),when:str(b.when,16,true),venue:str(b.venue,150,true),details:str(b.details||'',400),goal:str(b.goal||'',60)}
+ check(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(e.when)&&!isNaN(Date.parse(e.when+'+03:00')),'Select a date and time',400)
+ check(!e.goal||p.goals.some(g=>g.id===e.goal))
+ p.events??=[]
+ if(b.id){const old=p.events.find(x=>x.id===b.id);check(old);Object.assign(old,e)}
+ else{check(p.events.length<40);p.events.push(e)}
+ p.events.sort((a,b)=>a.when.localeCompare(b.when))
+}
+function page(name,chair){return {name,chair,open:false,published:false,goals:[],ledger:[],audit:[],tributes:[],hidden:[]}}
+function simulate(row){
+ // Provider fixture lives only on the server. No client result or amount is trusted.
+ const result={CheckoutRequestID:row.id,MerchantRequestID:row.merchant,ResponseCode:'0',ResultCode:0}
+ const event=verifyProviderPayment(row.id,row.id,row.amount*100,'KES',{environment:'simulation',merchantRequestId:row.merchant},()=>({ok:true,result}))
+ if(event.verified&&!row.event){row.event=event.eventId;row.status='Confirmed';row.confirmed=now()}
+}
+function demo(){
+ const p=page('Jasper Otieno Ouma',null)
+ Object.assign(p,{published:true,open:true,years:'1948 — 2026',location:'Kisumu, Kenya',story:'Jasper knew the lake by the sound of the water against his boat. For more than forty years, he set out from Dunga Beach before sunrise, often with a young apprentice beside him.\n\nAt home, there was always room for one more chair at his table. His children and grandchildren remember his quiet humour, his old radio and the way he made time for every visitor.',service:'Friday, 18 December · 10:00 am\nSt. Mark’s Chapel, Kisumu',burial:'Saturday, 19 December · 2:00 pm\nFamily home, Dunga',directions:'Meet at the chapel gate for transport to the family home.',programme:'9:00 am   Arrival of family and friends\n10:00 am   Memorial service\n11:30 am   Tributes and prayers\n1:00 pm   Lunch together',updates:'The family bus will leave the chapel at noon on Saturday.',goals:[{id:'fund',name:'Funeral expenses',target:250000},{id:'nets',name:'Fishing nets for an apprentice',target:40000,legacy:true}],tributes:[{author:'Achieng',text:'You taught me to mend a net before I could cast one. I still hear your laugh every morning on the water.',state:'Featured'}]})
+ for(const [goal,amounts] of [['fund',[5000,2500,15000,20000,20000,100000]],['nets',[2000,500,1500,3000,2000,3000]]]){
+ const names=['Grace Akinyi','Anonymous','Peter Otieno','Mary Wanjiru','Joseph Mwangi','Atieno & family']
+ amounts.forEach((amount,i)=>{
+ const r={goal,amount,id:id(),merchant:id(),publicName:names[i]};simulate(r);p.ledger.push(r)
+ })
+ }
+ for(const [goal,amount,publicName] of [['fund',25000,'Mercy Auma'],['fund',12500,'Anonymous'],['nets',5000,'Omondi & family']])p.ledger.push({id:id(),merchant:id(),goal,amount,publicName,status:'Pledged',at:now()})
+ return p
+}
+
+const isOwner=k=>typeof k==='string'&&k.length>=32&&hash(k)===(process.env.SENDOFF_KEY?hosted:local)
+const enabled=p=>configured()&&p.production&&p.approved===p.recipient&&!!p.recipient
+const nonce=()=>hash(id()+id())
+const phoneNumber=x=>str(x,25,true).replace(/[\s()-]/g,'').replace(/^(\+254|0)/,'254')
+const pending=r=>['Sending','Pending','Review'].includes(r.payment)
+function balance(p){
+ const earned=p.ledger.reduce((n,r)=>n+(r.event&&r.status==='Confirmed'&&r.recipient===p.recipient?r.netMinor:0),0)
+ const held=(p.transfers||[]).reduce((n,t)=>n+(t.recipient===p.recipient?t.amount_minor+(t.costMinor||0):0),0)
+ return earned-held
+}
+const safeTransfer=({digest,...t})=>t
+async function mutate(slug,fn){
+ for(let attempt=0;attempt<5;attempt++){
+ const {payload,revision}=await db(slug)
+ if(!fn(payload))return
+ try{await db(slug,revision,payload);return}catch(e){if(e.status!==409)throw e}
+ }
+ check(false,'Reconciliation pending',409)
+}
+async function startPayment(slug,p,revision,row,b){
+ check(enabled(p),'M-Pesa is not enabled for this recipient',409)
+ const phone=phoneNumber(b.phone)
+ check(/^254[17]\d{8}$/.test(phone)&&row.amount<=250000,'Check phone and amount',400)
+ check(p.ledger.filter(r=>r.started&&Date.now()-Date.parse(r.started)<60000).length<25,'Too many prompts. Please wait a minute.',429)
+ check(!pending(row)&&!row.event&&row.recipient===p.recipient,'Already processing or recipient changed',409)
+ check(!p.ledger.some(r=>r.phone===phone&&Date.now()-Date.parse(r.started)<60000),'Please wait a minute before requesting another prompt.',429)
+ check(typeof b.request==='string'&&/^[a-f0-9-]{36}$/.test(b.request)&&!p.ledger.some(r=>r.request===b.request||r.attempts?.some(x=>x.request===b.request)),'Duplicate payment request',409)
+ const bps=(await policy()).payload.bps
+ check(b.bps===bps,'Fee changed. Refresh before paying.',409)
+ const access=await oauthToken(),token=nonce()
+ if(row.payment==='Failed'){
+ ;(row.attempts??=[]).push({checkout:row.checkout,started:row.started,request:row.request})
+ delete row.checkout
+ }
+ Object.assign(row,{phone,request:b.request,bps,started:now(),payment:'Sending',digest:hash(token)})
+ await db(slug,revision,p)
+ let answer
+ try{
+ answer=await stk(row,access,origin+'/api/page?kind=stk&slug='+slug+'&ref='+row.id+'&token='+token)
+ check(String(answer.ResponseCode)==='0'&&validConversation(answer.CheckoutRequestID)&&validConversation(answer.MerchantRequestID))
+ }catch{
+ await mutate(slug,q=>{const r=q.ledger.find(r=>r.id===row.id);r.payment='Review';return true})
+ check(false,'Prompt status unknown. Do not retry until reconciled.',409)
+ }
+ await mutate(slug,q=>{
+ const r=q.ledger.find(r=>r.id===row.id)
+ check(!q.ledger.some(x=>x.checkout===answer.CheckoutRequestID))
+ Object.assign(r,{checkout:answer.CheckoutRequestID,merchant:answer.MerchantRequestID,payment:'Pending'})
+ return true
+ })
+ return {reference:row.id,payment:'Pending'}
+}
+// The confirmed net balance is the durable queue. Reserve it with the same
+// revision check as manual transfers, before any provider payment request.
+function authorized(p){
+ return enabled(p)&&!p.testCompleted&&p.automatic?.recipient===p.recipient&&
+ p.automatic.number===p.contact?.number&&p.automatic.shortcode===process.env.DARAJA_SHORTCODE&&
+ p.recipient===p.contact.name+' · '+p.contact.number
+}
+function milestone(n){
+ check(Number.isInteger(n)&&n>=10&&n<=250000,'Choose a milestone from KSh 10 to 250,000',400)
+ return n
+}
+async function wake(slug){
+ for(let attempt=0;attempt<2;attempt++){
+ try{
+ const {payload:p,revision}=await db(slug)
+ if(!authorized(p)||balance(p)<100*(p.milestone||10)||p.transfers?.some(t=>t.status!=='Paid'))return
+ const amount=maxTransfer(balance(p))
+ if(amount<1)return
+ await dispatch(slug,p,revision,{amount,recipient:p.recipient},true)
+ return
+ }catch(error){
+ // Re-read after a race or pre-dispatch failure. A persisted claim blocks
+ // any resend, even if the original HTTP response or database update was lost.
+ if(attempt===1)console.warn('Payout recovery required',error.status||503)
+ }
+ }
+}
+// A changed document is a review signal, never executable pricing policy.
+async function monitorTariffs(){
+ const saved=await db('system_tariffs')
+ const files=['M-PESA-BULK-PAYMENT-TARIFF-FORM.pdf','paybill-standard-tariff.pdf']
+ const observations=await Promise.all(files.map(async(file,i)=>{
+ const previous=saved?.payload.observations[i]
+ const baseline=previous?.baseline
+ try{
+ const response=await fetch('https://www.safaricom.co.ke/images/Downloads/'+file,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)})
+ if(!response.ok||Number(response.headers.get('content-length'))>10000000)throw Error()
+ const bytes=Buffer.from(await response.arrayBuffer())
+ if(bytes.length<1000||bytes.length>10000000||bytes.toString('ascii',0,5)!=='%PDF-')throw Error()
+ const digest=createHash('sha256').update(bytes).digest('hex')
+ return {file,baseline:baseline||digest,digest,state:!baseline?'First observation':digest===baseline?'Unchanged':'Changed · review required'}
+ }catch{return {file,baseline,state:'Unavailable',digest:previous?.digest}}
+ }))
+ await db('system_tariffs',saved?.revision||0,{observations,at:now()})
+ return observations.map(x=>x.state)
+}
+async function recover(){
+ const key=process.env.SENDOFF_KEY?.trim()
+ check(configured()&&key)
+ const end=Date.now()+180000
+ let scanned=0,errors=0
+ for(let offset=0;Date.now()<end;offset+=25){
+ const url='https://dwxupaacuirfilcvugao.supabase.co/rest/v1/memorials?select=slug&payload->automatic=not.is.null&order=slug&limit=25&offset='+offset
+ const response=await fetch(url,{headers:{apikey:key,...(key.startsWith('ey')?{Authorization:'Bearer '+key}:{})},cache:'no-store'})
+ check(response.ok,'Queue unavailable',503)
+ const batch=await response.json()
+ for(const {slug} of batch){
+ if(Date.now()>=end)break
+ try{
+ const {payload:p}=await db(slug)
+ if(!authorized(p))continue
+ scanned++
+ for(const r of p.ledger.filter(x=>x.payment==='Pending'&&x.checkout)){
+ if(Date.now()>=end)break
+ try{await reconcile(slug,r,false)}catch{errors++}
+ }
+ await wake(slug)
+ }catch{errors++}
+ }
+ if(batch.length<25)break
+ }
+ return {scanned,errors}
+}
+async function reconcile(slug,row,trigger=true){
+ if(row.payment!=='Pending')return {payment:row.payment}
+ const result=await stk(row,await oauthToken())
+ const event=verifyProviderPayment(row.checkout,row.id,row.amount*100,'KES',
+ {environment:'production',merchantRequestId:row.merchant},()=>({ok:true,result}))
+ if(!event.verified&&!event.terminal)return {payment:'Pending'}
+ let payment
+ await mutate(slug,q=>{
+ const r=q.ledger.find(x=>x.id===row.id)
+ check(r.checkout===row.checkout&&r.merchant===row.merchant&&r.amount===row.amount)
+ payment=r.payment
+ if(r.event||payment!=='Pending')return false
+ if(event.verified){
+ check(!q.ledger.some(x=>x.event===event.eventId))
+ Object.assign(r,{status:'Confirmed',payment:'Confirmed',event:event.eventId,confirmed:now()})
+ r.collectionCostMinor=0
+ r.tariff='business-bouquet-zero-merchant-fee'
+ applyFee(r,r.bps)
+ }else{
+ r.payment='Failed'
+ if(r.status!=='Pledged')r.status='Failed'
+ }
+ payment=r.payment
+ return true
+ })
+ if(trigger&&payment==='Confirmed')await wake(slug)
+ return {payment}
+}
+async function verifyRecipient(p,b){
+ let match
+ try{
+ match=await lookupB2cRecipient(p.contact.number,{env:{...process.env,DARAJA_ENVIRONMENT:'production'},expectedName:p.contact.name})
+ }catch(error){
+ check(mayUsePayoutNumberFallback(error),'Safaricom could not confirm this recipient. Check their details.',409)
+ if(!b.riskAccepted)return 'fallback'
+ check(b.riskAccepted===true&&validNumberConfirmation(b.phoneFirst,b.phoneSecond,p.contact.number),'Enter the saved number in +254 format first and 07 or 01 format second. Both must match.',400)
+ return 'self_confirmed'
+ }
+ check(match.verified&&match.nameMatches,'Registered name mismatch. Correct the treasurer details.',409)
+ return 'provider'
+}
+async function dispatch(slug,p,revision,b,automatic=false){
+ const amount=maxTransfer(balance(p))
+ check(enabled(p)&&b.recipient===p.recipient&&amount>0&&amount===b.amount,'Check recipient and available amount',409)
+ check(!(p.transfers||[]).some(t=>t.status!=='Paid'),'Reconcile the last transfer first',409)
+ let verification
+ if(automatic){
+ check(authorized(p))
+ try{
+ verification=await verifyRecipient(p,{})
+ // The recipient was already confirmed at setup. An outage alone does
+ // not invalidate that authorization. A mismatch always stops automation.
+ if(verification==='fallback')verification=p.automatic.verification
+ }catch(error){
+ if(!error.status)throw error
+ delete p.automatic;delete p.approved
+ p.audit.push({actor:'M-Pesa',at:now(),from:p.recipient,to:'Paused · recipient check failed'})
+ await db(slug,revision,p)
+ return {status:'Paused'}
+ }
+ }else{
+ check(!p.automatic,'Automatic payouts are active',409)
+ verification=await verifyRecipient(p,b)
+ if(verification==='fallback')return {fallback:true}
+ }
+ const env={...process.env,SENDOFF_ORIGIN:origin},token=nonce()
+ const t={costMinor:100*b2cFee(amount),automatic,verification,id:id(),slug,recipient:p.recipient,msisdn:p.contact.number.slice(1),amount_minor:amount*100,
+ shortcode:env.DARAJA_SHORTCODE,command_id:'BusinessPayment',at:now(),status:'Sending',digest:hash(token)}
+ const request=paymentRequest(t,token,env.DARAJA_B2C_SECURITY_CREDENTIAL,env)
+ const access=await oauthToken()
+ ;(p.transfers??=[]).push(t)
+ await db(slug,revision,p)
+ let result
+ try{result=await submitPayment(request,access,{env})}catch{}
+ await mutate(slug,q=>{
+ const transfer=q.transfers.find(x=>x.id===t.id)
+ Object.assign(transfer,result,{status:result?'Pending':'Review'})
+ return true
+ })
+ return {status:result?'Pending':'Review',id:t.id}
+}
+async function callback(query,body){
+ const {kind,slug,ref,token}=query
+ if(slug==='owner')return withdrawalResult(query,body)
+ check(isSubdomainSlug(slug)&&typeof token==='string'&&typeof ref==='string')
+ const p=(await db(slug))?.payload
+ check(p?.production)
+ if(kind==='stk'){
+ const row=p.ledger.find(x=>x.id===ref)
+ check(row&&row.digest===hash(token)&&row.checkout&&row.checkout===body.Body?.stkCallback?.CheckoutRequestID)
+ await reconcile(slug,row)
+ }else{
+ check(['result','timeout'].includes(kind))
+ await mutate(slug,q=>{
+ const t=q.transfers?.find(x=>x.id===ref),r=body.Result
+ check(t&&t.digest===hash(token)&&t.conversation_id&&r?.ConversationID===t.conversation_id&&r.OriginatorConversationID===t.originator_id)
+ if(t.status==='Paid')return false
+ const update=transferOutcome(t,kind,r)
+ if(update.receipt)check(!q.transfers.some(x=>x.receipt===update.receipt))
+ Object.assign(t,update)
+ return true
+ })
+ }
+ if(kind==='result')await wake(slug)
+ return {ResultCode:0,ResultDesc:'Accepted'}
+}
+
+export default async function handler(req,res){
+ res.setHeader('Cache-Control','no-store')
+ try{
+ if(req.method==='GET'){
+ check(process.env.CRON_SECRET?.length>=32&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET)
+ const tariff=await monitorTariffs().catch(()=>['Check failed'])
+ return res.json({...await recover(),tariff})
+ }
+ check(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json'))
+ if(req.query?.kind)return res.json(await callback(req.query,req.body))
+ const {action:a,slug:requested,key,...b}=req.body
+ if(['owner','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs'].includes(a))return res.json(await ownerRequest(a,key,b))
+ const slug=['jasper','jasperotienoouma','danielotienoouma'].includes(requested)?'daniel':requested
+ check(typeof slug==='string'&&isSubdomainSlug(slug),'Use 3–63 lowercase letters, digits or hyphens',400)
+ if(a==='providerCheck'){check(isOwner(key)&&configured());await oauthToken();return res.json({authenticated:true})}
+ const cookie='manager_'+slug
+ const setSession=value=>res.setHeader('Set-Cookie',cookie+'='+value+'; HttpOnly; Path=/; SameSite=Strict; Max-Age='+(value?43200:0)+(/^(localhost|127\.0\.0\.1):/.test(req.headers.host)?'':'; Secure'))
+ function issue(p){
+ const token=id()
+ p.session={digest:hash(token),expires:Date.now()+43200000}
+ return token
+ }
+ if(a==='create'){
+ const readable=str(b.name,90,true).normalize('NFD').toLowerCase().replace(/[^a-z]/g,'').slice(0,52)
+ check(readable.length>=3&&slug.startsWith(readable)&&/^[a-z]+(-[a-z]+)?$/.test(slug)&&slug!=='daniel','Use the full name, optionally followed by a town',400)
+ const salt=id()
+ const draft=page(str(b.name,90,true),null)
+ draft.production=true
+ draft.auth={salt,digest:await derive(b.password,salt)}
+ const token=issue(draft)
+ draft.story='We gather to remember a life that touched ours in so many ways. Please share a memory, a saying or a moment that still makes you smile. Our family will treasure each one.'
+ draft.location=str(b.location||'',100)
+ draft.burialAt=kenyaTime(b.burialAt)
+ draft.deadline=kenyaTime(b.deadline)
+ draft.years=str(b.years||'',80)
+ assignTreasurer(draft,b)
+ draft.milestone=milestone(b.milestone??10)
+ draft.open=true
+ draft.goals.push({id:id(),name:'Funeral expenses',target:money(b.target||250000)})
+ await db(slug,0,draft)
+ setSession(token);return res.json({})
+ }
+ const example=slug==='daniel'
+ if(example)check(a==='read','This fictional example is read-only',403)
+ const stored=example?{payload:demo()}:await db(slug)
+
+ const {payload:p,revision}=stored||{}
+ check(p,'Memorial unavailable',404)
+ const token=req.headers.cookie?.split(/; */).find(v=>v.startsWith(cookie+'='))?.slice(cookie.length+1)
+ const manager=!!(p.production&&token&&p.session?.expires>Date.now()&&p.session.digest===hash(token))
+ const legacy=!p.production&&p.chair&&p.chair===hash(key)
+ if(a==='login'||a==='treasurer'){
+ check(p.auth&&(a==='login'||manager))
+ const auth=p.auth
+ if(Date.now()-(auth.start||0)>300000){auth.start=Date.now();auth.failures=0}
+ check(auth.failures<8,'Try again after five minutes',429)
+ if(await derive(b.password,auth.salt)!==auth.digest){
+ auth.failures++;await db(slug,revision,p);check(false,'Incorrect password')
+ }
+ auth.failures=0
+ if(a==='login'){const next=issue(p);await db(slug,revision,p);setSession(next);return res.json({})}
+ }
+ if(a==='logout'){check(manager);delete p.session;await db(slug,revision,p);setSession('');return res.json({})}
+ if(!example&&!p.production)check(['read','manage','ledger'].includes(a),'Archived preview',403)
+ if(['approveAccount','pauseAccount','manualOnly','payout','retryCheck'].includes(a)){
+ check(isOwner(key)&&p.production&&!p.testCompleted&&configured())
+ if(a==='payout'){
+ check(b.transferCount===(p.transfers||[]).length,'Transfer history changed. Refresh before paying.',409)
+ return res.json(await dispatch(slug,p,revision,b))
+ }
+ if(a==='retryCheck'){
+ const row=p.ledger.find(x=>x.id===b.ref&&x.payment)
+ check(row);return res.json(await reconcile(slug,row))
+ }
+ check(p.recipient===b.recipient)
+ if(a==='manualOnly'){
+ check(authorized(p))
+ delete p.automatic
+ }else if(a==='approveAccount'){
+ const verification=await verifyRecipient(p,b)
+ if(verification==='fallback')return res.json({fallback:true})
+ p.verification=verification
+ p.approved=p.recipient
+ if(b.automatic===true){
+ check(b.transferCount===(p.transfers||[]).length&&b.balance===balance(p),'Balance changed. Refresh before enabling automatic payments.',409)
+ p.automatic={recipient:p.recipient,number:p.contact.number,verification,shortcode:process.env.DARAJA_SHORTCODE,at:now()}
+ }else delete p.automatic
+ }else{delete p.approved;delete p.automatic}
+ p.audit.push({actor:'Platform verification',at:now(),from:p.recipient,to:a==='manualOnly'?'Manual payouts':a==='approveAccount'?p.verification+(p.automatic?' · automatic payouts':' · manual payouts'):'Paused'})
+ await db(slug,revision,p)
+ if(p.automatic)await wake(slug)
+ return res.json({approved:enabled(p)})
+ }
+ if(a==='checkPayment'){
+ const row=p.ledger.find(x=>x.id===b.ref&&x.payment)
+ check(row&&(manager||row.request===b.request))
+ return res.json(await reconcile(slug,row))
+ }
+ const visible=p.published&&!p.hidden.includes('tributes')
+ const giving=p.published&&p.open&&!!(p.recipient||slug==='daniel')
+ if(slug==='daniel'){
+ if(p.ledger.some(r=>!r.at&&!r.publicName))p.ledger=[...demo().ledger,...p.ledger.filter(r=>r.at)]
+ p.photo='/daniel.jpg'
+ p.music='lake'
+ journey(p)
+ p.goals.forEach(g=>g.description=g.legacy?'Equip a young fisher at Dunga Beach with a first set of nets, in the spirit of Jasper’s years of mentoring.':'Help the family cover transport to Dunga, the chapel service and lunch for guests.')
+ p.tributes.push({state:'Approved',author:'Peter',text:'He taught me to read the wind before I learned to row. Every apprentice got a place in his boat.'},{state:'Approved',author:'Atieno',text:'I will miss the little whistle that told us he was almost home, and all the stories that came with supper.'})
+ }
+ if(slug==='daniel'){
+ for(const g of [{id:'circle',name:'Friends of Dunga',target:50000,unit:500,unitName:'friend',description:'100 friends giving KSh 500 each can cover the family’s travel costs.'},{id:'meal',name:'Share a meal',unitName:'meal',target:30000,unit:300,description:'Sponsor lunch for guests coming to the service.'}])if(!p.goals.some(x=>x.id===g.id))p.goals.push(g)
+ }
+ const deadline=effective(p), closed=!!deadline&&Date.now()>=Date.parse(deadline+'+03:00')
+ if(a==='give'&&b.pay===false)check(!closed,'New pledges have closed.',409)
+ const totals=p.goals.map(g=>({...g,raised:p.ledger.filter(r=>r.goal===g.id&&r.status==='Confirmed').reduce((s,r)=>s+r.amount,0)}))
+ for(const g of totals)g.pledged=p.ledger.filter(r=>r.goal===g.id&&r.status==='Pledged').reduce((s,r)=>s+r.amount,0)
+ if(a==='read'){
+ check(p.published,'This memorial is unlisted or still a draft',404)
+ const out={example,archived:!p.production&&!example,name:p.name,goals:giving?totals:[],tributes:visible?p.tributes.filter(t=>['Featured','Approved'].includes(t.state)):null}
+ out.events=p.events||[]
+ if(!p.hidden.includes('burial'))out.burialAt=p.burialAt
+ out.live=!!(giving&&enabled(p))
+ out.bps=(await policy()).payload.bps
+ out.theme=p.theme
+ out.music=p.music
+ if(giving){
+ out.deadline=deadline
+ out.closed=closed
+ out.contributions=p.ledger.filter(r=>r.publicName&&(r.status==='Pledged'||(r.event&&r.status==='Confirmed'))).reverse().map(r=>({name:r.publicName,amount:r.amount,goal:r.goal,status:r.status,ticket:r.status==='Pledged'?r.ticket:undefined}))
+ }
+ for(const k of ['years','location','story','service','burial','directions','programme','updates','stream','photo'])if(!p.hidden.includes(k))out[k]=p[k]
+ return res.json(out)
+ }
+ const role='Website Manager'
+ if(a==='manage'){
+ check(manager||legacy)
+ const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,...view}=p
+ return res.json({...view,availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
+ }
+ if(a==='releaseBalance'){
+ check(manager&&authorized(p))
+ check(b.transferCount===(p.transfers||[]).length&&b.recipient===p.recipient&&b.amount===maxTransfer(balance(p)),'Balance changed. Refresh before releasing.',409)
+ return res.json(await dispatch(slug,p,revision,b,true))
+ }
+ if(a==='ledger'){check(manager||legacy);return res.json({automatic:authorized(p),transfers:(p.transfers||[]).map(safeTransfer),balance:balance(p),ledger:p.ledger.map(({secret,digest,request,phone,attempts,...row})=>row),audit:p.audit,goals:totals,name:p.name})}
+
+ let result={}
+ if(a==='tribute'){
+ check(visible&&p.tributes.length<500)
+ p.tributes.push({id:id(),author:str(b.author,60,true),text:str(b.text,900,true),state:'Pending'})
+ }else if(a==='fulfil'){
+ check(giving&&enabled(p),'M-Pesa unavailable',409)
+ const row=p.ledger.find(r=>r.ticket&&r.ticket===b.ticket&&r.status==='Pledged')
+ check(row&&row.secret===hash(b.token))
+ return res.json(await startPayment(slug,p,revision,row,b))
+
+ }else if(a==='give'){
+ check(giving&&p.goals.some(g=>g.id===b.goal)&&p.ledger.length<2000)
+ check(b.pay===false||(b.pay===true&&enabled(p)),'M-Pesa unavailable',409)
+ const row={id:id(),merchant:id(),at:now(),recipient:p.recipient,goal:b.goal,amount:money(b.amount),note:str(b.note||'',60),status:'Pledged'}
+ row.publicName=b.hide===true?'Anonymous':str(b.donor,60,true)
+ if(b.gathering){
+ const gathering=p.events?.find(e=>e.id===b.gathering&&e.goal===b.goal)
+ check(gathering)
+ row.gathering=gathering.title
+ }
+
+ p.ledger.push(row)
+ if(b.pay){row.status='Pending';return res.json(await startPayment(slug,p,revision,row,b))}
+ row.ticket=id();result.token=nonce();row.secret=hash(result.token);result.ticket=row.ticket
+ result.reference=row.id
+ }else{
+ check(manager)
+ const what={milestone:'Changed payout milestone to KSh '+b.milestone,save:'Edited memorial',deadline:'Changed pledge deadline',publish:'Published memorial',unpublish:'Unpublished memorial',moderate:'Tribute · '+b.state,treasurer:'Changed treasurer',toggle:'Changed fundraising status',goal:'Saved funding goal',event:'Saved gathering',removeEvent:'Removed gathering',logistics:'Updated programme and notices',addMember:'Granted committee access',revoke:'Revoked committee access'}
+ ;(p.activity??=[]).unshift({actor:role,role,action:what[a],at:now()})
+ p.activity.length=Math.min(200,p.activity.length)
+ switch(a){
+
+ case 'save':
+ if('burialAt' in b)p.burialAt=kenyaTime(b.burialAt)
+ if(b.theme)p.theme=['lake','grove','dawn'].includes(b.theme)?b.theme:'lake'
+ if(b.music)p.music=['lake','bells'].includes(b.music)?b.music:'off'
+ if(b.removePhoto)delete p.photo
+ for(const k of ['name','years','location','story','service','burial','directions','programme','updates','stream'])p[k]=str(b[k]||'',k==='name'?90:3000,k==='name')
+ check(!p.stream||/^https:\/\/[^\s]+$/i.test(p.stream),'Use an HTTPS livestream address',400)
+ if(b.photo){check(/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/.test(str(b.photo,650000)));p.photo=b.photo}
+ p.hidden=b.hidden.filter(k=>typeof k==='string'&&k.length<20).slice(0,15)
+ break
+ case 'milestone':p.milestone=milestone(b.milestone);break
+ case 'deadline':p.deadline=kenyaTime(b.deadline);break
+ case 'treasurer':
+ check(!balance(p)&&!p.ledger.some(pending)&&!p.transfers?.some(t=>t.status!=='Paid'),'Reconcile outstanding funds before changing treasurer',409)
+ assignTreasurer(p,b);delete p.approved;delete p.verification;delete p.automatic
+ for(const r of p.ledger)if(r.status==='Pledged')r.recipient=p.recipient
+ break
+ case 'event':addEvent(p,b);break
+ case 'removeEvent':p.events=(p.events||[]).filter(e=>e.id!==b.id);break
+ case 'goal':{
+ const goal={name:str(b.title,80,true),description:str(b.description||'',300),target:money(b.target),legacy:b.legacy===true}
+ goal.unit=b.unit?money(b.unit):0
+ goal.unitName=goal.unit?str(b.unitName,32,true):''
+ check(goal.unit<=goal.target,'Each sponsorship must fit the target',400)
+ if(b.id){
+ const old=p.goals.find(g=>g.id===b.id)
+ check(old)
+ Object.assign(old,goal)
+ }else{check(p.goals.length<30);p.goals.push({...goal,id:id()})}
+ break
+ }
+ case 'unpublish':p.published=false;break
+ case 'toggle':check(p.open||p.goals.length&&(!p.published||p.recipient),'Approve a goal and recipient first',400);p.open=!p.open;break
+ case 'publish':
+ check(p.contact&&p.recipient,'Complete treasurer details under Recipient first',400)
+ p.published=true;break
+ case 'moderate':check(['Featured','Approved','Hidden'].includes(b.state));p.tributes.find(t=>t.id===b.id).state=b.state;break
+ default:check(false)
+ }
+ }
+ await db(slug,revision,p)
+ if(a==='milestone'&&authorized(p))await wake(slug)
+ res.json(result)
+ }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Unable to process request'})}
+}
+
+
+

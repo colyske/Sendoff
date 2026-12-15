@@ -1,0 +1,34 @@
+{
+  "outputDirectory": "public",
+  "buildCommand": "npm run build",
+  "crons": [{"path":"/api/page","schedule":"0 2 * * *"}],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/m/:slug",
+      "destination": "/index.html"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/owner"
+    }
+  ]
+}

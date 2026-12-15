@@ -1,0 +1,660 @@
+import {maxTransfer,b2cFee} from './tariff.mjs'
+const $=s=>document.querySelector(s), main=$('main'), dialog=$('dialog'), tools=$('#tools')
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const cash=n=>'KSh '+n.toLocaleString('en-KE')
+const hosted=location.hostname.match(/^([a-z0-9-]+)\.sendoff\.site$/)?.[1]
+const label=hosted==='www'?'':hosted
+const pathName=location.pathname.split('/')[2]
+if(hosted && !location.hash && (location.pathname==='/' || location.pathname.startsWith('/m/'))){
+ import('./analytics.mjs').then(({inject})=>inject({mode:'production',beforeSend(event){
+   if(location.hash)return null
+   return {...event,url:'https://www.sendoff.site'+(label||pathName?'/memorial':'/')}
+ }})).catch(()=>{})
+}
+const slug=label||(['daniel','danielotienoouma','jasperotienoouma'].includes(pathName)?'jasper':pathName)||'jasper'
+const base=hosted?'https://sendoff.site':location.origin
+const link=base==='https://sendoff.site'?'https://'+slug+'.sendoff.site':base+'/m/'+slug
+$('.brand').href=base
+const [mode,rawKey]=location.hash.slice(1).split('/')
+const ownerRoute=location.pathname==='/owner'
+if(ownerRoute&&['owner','staff'].includes(mode)&&rawKey){sessionStorage.sendoffOwner=rawKey;history.replaceState(null,'','/owner')}
+const key=ownerRoute?sessionStorage.sendoffOwner:rawKey
+let p,tab='Overview',timeout,photo
+function notice(t){$('#notice').textContent=t;clearTimeout(timeout);timeout=setTimeout(()=>$('#notice').textContent='',4500)}
+async function api(action,data={}){
+ const r=await fetch('/api/page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,...data,key,action})})
+ const x=await r.json()
+ if(!r.ok)throw Error(x.error)
+ return x
+}
+const btn=(a,t,c='')=>`<button type=button class="${c}" data-a="${a}">${t}</button>`
+const input=(k,l,v='',type='text',extra='')=>`<label>${l}<input name="${k}" type="${type}" value="${esc(v)}" ${extra}></label>`
+const area=(k,l,v='',extra='')=>`<label>${l}<textarea name="${k}" ${extra}>${esc(v)}</textarea></label>`
+const form=(a,body,t)=>`<form id="${a}">${body}<button class=solid>${t}</button></form>`
+function modal(title,body){dialog.innerHTML=btn('close','×','close')+`<h2>${title}</h2>`+body;if(!dialog.open)dialog.showModal();dialog.scrollTop=0}
+const note='<small>Fictional preview · No real money moves</small>'
+const block=(t,v)=>v?`<h3>${t}</h3><p>${esc(v)}</p>`:''
+const prompt=['What did they always say?','What did they teach you?','What will you miss most?']
+const icons=['M3 10L12 3L21 10V21H15V14H9V21H3Z','M4 5H20V21H4ZM8 3V7M16 3V7M4 10H20','M12 21L3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z','M3 4H21V17H10L4 21V17H3Z M8 9H16M8 13H13','M4 4H20V20H4ZM8 9H16M8 13H16']
+const icon=i=>`<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>`
+
+const arrow=' <span aria-hidden="true">→</span>'
+const svg=(d,size=20)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
+const sprig=svg('M3 21Q7 12 20 4M10 12Q4 10 7 4Q11 6 10 12M6 17Q2 17 2 11Q6 12 6 17M14 9Q12 2 22 2Q22 9 14 9M7 16Q12 13 16 18Q10 21 7 16M12 11Q19 9 21 13Q16 16 12 11',26)
+const openBook=svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20')
+const userIcon=svg('M20 21V19Q20 14 12 14T4 19V21M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7')
+const features=[
+ [svg('M8 3V7M16 3V7M3 10H21M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5M8 15L11 18L16 13',32),'Share the programme','Keep service times, directions and family updates together. Change them once and everyone sees the latest details.'],
+ [svg('M8 17H12Q15 17 15 14H11L8 12H3V19L12 22L22 16Q21 14 19 15L14 17M12 11C-1 3 9 0 12 5C15 0 25 3 12 11Z',32),'Receive contributions','Set goals for transport, meals or flowers. Follow confirmed gifts and outstanding pledges as your community contributes.'],
+ [svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M5 9L9 10M5 13L9 14M15 10L19 9M15 14L19 13',32),'Keep their memory alive','Friends and family can leave a tribute for free. When fundraising ends, the same link stays open as a memorial.']
+]
+const start=btn('start','Create a memorial'+arrow,'solid')
+const sample=`<a class="line pill" href="/m/jasper">${openBook} View example</a>`
+const committee=btn('home',userIcon+' Manage','committee')
+function home(){
+ document.title='Sendoff · Family memorials in Kenya'
+ tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="/m/jasper">Example memorial</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
+ $('.menu').setAttribute('aria-label','Menu')
+ main.innerHTML=`<div class=land><div class=container>
+ <div class=lead><small>${sprig} For families in Kenya</small>
+ <h1>One link to honour<br><em>a life well lived.</em></h1>
+ <p>Organise funeral pledges, share the programme and gather tributes on one page your family can keep.</p>
+ <div class=actions>${start}${sample}</div>
+ <div class=hint>${svg('M6 10H18V21H6ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',16)} Unlisted by default <i>·</i> Easy to share on WhatsApp</div></div>
+ <a class=sample href="/m/jasper"><img src="/daniel.jpg" alt=""><div><small>Example memorial</small><strong>Jasper Otieno Ouma</strong>1948 – 2026</div><span>↗</span></a>
+ </div></div>
+ <div class="container steps" id=how><small>How it works</small><h2>One place for everyone <em>to come together.</em></h2><div class=three>${features.map(([s,t,d])=>`<div>${s}<h3>${t}</h3><p>${d}</p></div>`).join('')}</div>${start}<p class=fine>Pledges are open. Verified pages also accept M-Pesa.</p></div>
+ <div class=questions id=faq><div class=container><h2>Questions families ask</h2>${[
+ ['What do we need to get started?','Enter the name of the deceased and the committee treasurer’s full names and M-Pesa number. Review the draft and publish when the family agrees. You can add a photo, dates, a livestream or directions later.'],
+ ['Who can see our page?','Anyone with the shared link can read it. We ask search engines to leave it out of search results. Keep the Website Manager password private.'],
+ ['How does giving work?','Fundraising starts with a funeral fund. Gold shows public pledges. Green is reserved for confirmed payments. Contributors can hide their names. M-Pesa opens after treasurer verification.'],
+ ['Can we keep the memorial after the funeral?','Yes. Stop fundraising and hide the programme when you are ready. The story, photographs and family-approved tributes stay at the same address.']
+ ].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div>
+ <footer class=container>Sendoff · Kenya <a href="/m/jasper">Explore Jasper’s memorial →</a></footer>`
+ if(['#how','#faq'].includes(location.hash))$(location.hash).scrollIntoView()
+}
+const local=location.hostname==='127.0.0.1'||location.hostname==='localhost'
+function shareBody(){
+ return `<p>Anyone with this link can view the page. It’s unlisted and hidden from search engines.</p><input readonly aria-label="Memorial link" value="${link}"><div class=actions>${btn('copy','Copy link','solid')}${local?'<span class=fine>Local preview · only on this computer</span>':`<a class="pill line" href="https://wa.me/?text=${encodeURIComponent(p.name+' · '+link)}" target=_blank>WhatsApp ↗</a>`}</div>`
+}
+function milestoneEstimate(value){
+ const n=number(value)
+ if(!Number.isSafeInteger(n)||n<10||n>250000)return 'Choose KSh 10 to KSh 250,000.'
+ const send=maxTransfer(n*100),cost=b2cFee(send),carry=n-send-cost
+ const runs=Math.floor(n/1000),remainder=n%1000
+ const split=runs*5+(remainder>=10?b2cFee(maxTransfer(remainder*100)):0)
+ const tip=runs>=2&&split>cost?`Save ${cash(split-cost)} compared with sending each KSh 1,000 balance separately${remainder?' and the remainder':''}.`:'Five KSh 1,000 balances cost KSh 25 separately. At KSh 5,000 the cost is KSh 9, saving KSh 16.'
+ return `<b>At ${cash(n)} available</b><br>Treasurer receives ${cash(send)} · M-Pesa costs ${cash(cost)}${carry?' · '+cash(carry)+' carries forward':''}.<p>${tip}</p>`
+}
+function milestoneFields(n){
+ return `<fieldset><legend>Automatic payout milestone</legend><p>Choose when to send the available balance after platform fees. This does not change your fundraising target.</p>
+ ${amount('milestone','Available balance (KSh)',n)}
+ <div class=actions>${[10,1000,5000,10000].map(x=>btn('pickMilestone:'+x,x===10?'As soon as possible':cash(x),'line')).join('')}</div>
+ <div class=estimate aria-live=polite>${milestoneEstimate(n)}</div>
+ <p class=fine>We suggest KSh 5,000 if expenses can wait. Larger batches can reduce charges but may take longer. KSh 10 sends funds as soon as eligible. You can release eligible funds early.</p></fieldset>`
+}
+function releasePanel(){
+ const amount=maxTransfer(p.availableMinor)
+ return `<article><small>Automatic payout milestone</small><h3>${cash(p.milestone||10)}</h3><p>${kes(p.availableMinor)} available after fees and reserved transfers.</p>${btn('editMilestone','Change milestone','line')}${p.automatic&&!p.busy&&amount>0?btn('early','Release balance now','solid'):''}</article>`
+}
+function setup(){
+ if(label)return location.assign(base+'/#create')
+ modal('Create a memorial',`<p>Add the name of the deceased and the agreed treasurer.</p>`+form('create',input('name','Full name of the deceased','','text','required maxlength=90 placeholder="e.g. Grace Wanjiku"')+input('address','Name for the memorial link','','text','pattern="[a-z0-9\\-]{3,63}" required placeholder="gracewanjiku"')+'<div id=addressHelp class=fine>Choose a short name for your link.</div><details><summary>Pledge deadline, burial time & fund details</summary>'+input('years','Life dates','','text','placeholder="1950 – 2026"')+input('location','Town or county')+input('deadline','Pledge deadline in Kenya (optional)','','datetime-local')+'<p class=fine>Defaults to 24 hours before burial. </p>'+input('burialAt','Burial date and time in Kenya (optional)','','datetime-local')+amount('target','Funeral fund target (KSh)',250000,false)+'</details>'+treasurerFields()+milestoneFields(10)+input('password','Website Manager password','','password','required minlength=12 maxlength=128 autocomplete=new-password')+'<p class=fine>Fundraising is on by default. You can edit the target or turn fundraising off. Save your link name and password securely. Use at least 12 characters. Password recovery is not available yet. Pledges open before treasurer verification.</p>','Create draft'))
+}
+function account(){
+ if(label)return location.assign(base+'/m/'+slug+'#manager')
+ modal('Website Manager',form('login',input('address','Memorial link name',location.pathname==='/'?'':slug,'text','required placeholder="gracewanjiku" autocomplete=username')+input('password','Password','','password','required autocomplete=current-password'),'Sign in'))
+}
+const amount=(k,l,v,required=true)=>input(k,l,v?Number(v).toLocaleString('en-KE'):'','text',`inputmode=numeric data-money ${required?'required':''} placeholder="0"`)
+const number=x=>Number(String(x).replaceAll(',',''))
+document.oninput=e=>{
+ const el=e.target
+ if(el.hasAttribute('data-money'))el.value=el.value.replace(/\D/g,'').slice(0,9).replace(/\B(?=(\d{3})+(?!\d))/g,',')
+ if(el.name==='milestone'){el.form.querySelector('.estimate').innerHTML=milestoneEstimate(el.value);return}
+ if(el.form?.getAttribute('id')==='setFee')return feeExample()
+ if(el.form?.id!=='create')return
+ const address=el.form.elements.address
+ if(el===address)address.dataset.manual='1'
+ if(el.name==='name'&&!address.dataset.manual)address.value=el.value.normalize('NFD').toLowerCase().replace(/[^a-z]/g,'').slice(0,52)
+ $('#addressHelp').textContent=address.value?`${address.value}.sendoff.site · proposed address. Add a town after a hyphen if taken.`:'Your link will use their name.'
+}
+let section='Overview',preview=false,audioCtx,timer
+const musicLabel=()=>timer?'Ⅱ Pause music':'♫ Play music'
+async function music(){
+ if(timer){clearInterval(timer);timer=null;await audioCtx.close()}
+ else{
+ audioCtx=new AudioContext()
+ await audioCtx.resume()
+ let n=0
+ const notes=p.music==='bells'?[72,76,79,81,79,76,74,67]:[60,67,69,64,62,69,67,64,57,64,67,72,69,64,62,55]
+ const play=()=>{
+ const o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime
+ o.frequency.value=440*2**((notes[n++%notes.length]-69)/12)
+ g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.07,t+.1);g.gain.exponentialRampToValueAtTime(.0001,t+3)
+ o.connect(g).connect(audioCtx.destination);o.start();o.stop(t+3)
+ }
+ play();timer=setInterval(play,900)
+ }
+ if($('[data-a=music]'))$('[data-a=music]').textContent=musicLabel()
+}
+const nav=(tabs,active,prefix='')=>`<nav>${tabs.map((t,i)=>t?btn(prefix+t,icon(i)+t,t===active?'active':''):'').join('')}</nav>`
+
+function goal(g,edit=false){
+ return `<article><small>${g.legacy?'Legacy gift':'Funeral fund'}</small><h3>${esc(g.name)}</h3><p>${esc(g.description)}</p>${units(g)}${progress(g)}${edit?btn('editGoal:'+g.id,'Edit goal','line'):preview||p.example||p.archived||(!p.live&&pledgeClosed())?'':btn('give:'+g.id,p.live?'Pay with M-Pesa':'Make a pledge','solid')}</article>`
+}
+
+function payments(q){
+ const rows=q.contributions||[]
+ if(!rows.length)return ''
+ return `<article><small>Community support</small><h3>Contributions & pledges</h3>${paged('payments',rows,r=>`<div class=payment><div>${esc(r.name)}<div class=fine>${esc(q.goals.find(g=>g.id===r.goal)?.name)}</div>${q.live&&r.ticket&&localStorage[pledgeKey(r.ticket)]?btn('fulfil:'+r.ticket,'Pay pledge','line'):''}</div><div class=paymentAmount><b>${cash(r.amount)}</b><div class="${r.status}">${r.status==='Confirmed'?'✓ Confirmed':'Pledged'}</div></div></div>`)}</article>`
+}
+function progress(g){
+ const paid=g.raised,pledged=g.pledged||0,scale=Math.max(g.target,paid+pledged)
+ const pct=n=>Number((100*n/g.target).toFixed(1))+'%'
+ const metric=(n,label,cls)=>`<div><span class="${cls}">● ${label}</span><b>${cash(n)}</b>${pct(n)} of target</div>`
+ return `<div class=treasure><div class=crown>${sprig} ${pct(paid)} received</div><div class=spread><strong>Target ${cash(g.target)}</strong><span class=fine>${paid>=g.target?'Goal reached':cash(g.target-paid)+' still needed'}</span></div><div class=bar aria-hidden=true><i style="width:${100*paid/scale}%"></i><i style="width:${100*pledged/scale}%"></i>${scale>g.target?`<mark style="left:${100*g.target/scale}%"></mark>`:''}</div><div class=metrics>${metric(paid,'Confirmed','Confirmed')}${metric(pledged,'Pledged','Pledged')}</div>${scale>g.target?'<div class=fine>Marker shows the target. Pledges are still outstanding.</div>':''}</div>`
+}
+function give(id,e,pay=p.live){
+ if(p.example||p.archived||preview)return notice('Example only')
+ if(!pay&&pledgeClosed())return notice('New pledges are closed')
+ const g=p.goals.find(g=>g.id===id)
+ modal(esc(p.goals.find(g=>g.id===id).name),(p.live&&!pledgeClosed()?btn((pay?'promise:':'pay:')+id+':'+(e?.id||''),pay?'Make a pledge instead':'Pay now with M-Pesa','line'):'')+form('give',`<input type=hidden name=goal value="${id}"><input type=hidden name=gathering value="${e?.id||''}">${e?`<p>${esc(e.title)}</p>`:units(g)}<div class=actions>${(g.unit?[g.unit,g.unit*2,g.unit*5]:[500,1000,2500]).map(x=>btn('preset:'+x,cash(x),'line')).join('')}</div>`+amount('amount','Amount (KSh)')+(pay?payFields():'<p>This records a pledge only. No payment will be taken.</p>')+input('donor','Your name','','text','required maxlength=60')+'<label class=check><input type=checkbox name=hide> Hide my name</label><div id=privacy class=fine>Your name and amount will appear on this memorial '+(pay?'once confirmed.':'as a pledge.')+'</div>'+input('note','Private reference (optional)','','text','maxlength=60'),pay?'Request M-Pesa prompt':'Record pledge'))
+}
+const payFields=()=>input('phone','M-Pesa number','','tel','required maxlength=25 autocomplete=tel')+'<p>Sendoff retains '+percent(p.bps)+' of the amount paid. M-Pesa transfer charges are deducted from the family balance. Your Paybill charges may apply separately. Enter your PIN only in M-Pesa.</p>'
+const pledgeKey=t=>'pledge:'+slug+':'+t
+async function track(ref,request){
+ modal('M-Pesa payment','<p>Check your phone for the M-Pesa prompt. Only a verified payment will appear as received.</p>'+btn('check:'+ref,'Check payment','solid'))
+ for(let i=0;i<10;i++){
+ await new Promise(resolve=>setTimeout(resolve,6000))
+ if(!dialog.open||!dialog.querySelector('[data-a="check:'+ref+'"]'))return
+ try{if(await checkPayment(ref,request))return}catch{notice('Waiting for M-Pesa. Do not pay again.')}
+ }
+}
+async function checkPayment(ref,request){
+ const {payment}=await api('checkPayment',{ref,request})
+ if(payment==='Pending'){notice('Awaiting provider confirmation');return false}
+ dialog.close();await load()
+ notice(payment==='Confirmed'?'Payment confirmed. Thank you.':payment==='Failed'?'Payment failed or cancelled':'Pending review. Do not pay again.')
+ return true
+}
+function settlement(x){
+ if(x.testCompleted)return '<strong>Completed private test</strong>'+transferList(x)
+ const amount=maxTransfer(x.balance)
+ return '<p>'+esc(x.recipient)+'</p>'+btn('recipientReview:'+x.slug,x.live?'Pause M-Pesa':'Enable automatic payouts','line')+
+ (x.automatic?'<p>Automatic payouts on · '+cash(x.balance/100)+' available</p>'+btn('manual:'+x.slug,'Switch to manual payouts','line'):x.live?btn('auto:'+x.slug,'Enable automatic payouts','solid'):'')+
+ (x.live&&!x.automatic&&amount>0&&!(x.busy??x.transfers.some(t=>t.status!=='Paid'))?btn('transfer:'+x.slug,'Pay treasurer '+cash(amount),'solid'):'')+
+ '<div class=fine>Transfer costs are deducted before payout. Balances below KSh 10 carry forward.</div>'
+}
+function transferList(x){
+ return (x.transfers||[]).map(t=>'<p>'+cash(t.amount_minor/100)+' · '+t.status+(t.automatic?' · Automatic':' · Manual')+' · M-Pesa cost '+kes(t.costMinor)+' · '+esc(t.verification)+' · '+esc(t.receipt||t.conversation_id||t.id)+'</p>').join('')
+}
+document.onchange=e=>{
+ const f=e.target.form
+ if(f?.id!=='give')return
+ const {donor,hide}=f.elements,pledge=!f.elements.phone
+ hide.parentElement.hidden=false
+ donor.disabled=hide.checked
+ donor.required=!hide.checked
+ donor.parentElement.hidden=donor.disabled
+ $('#privacy').textContent=pledge?(hide.checked?'Your pledge amount will appear publicly under Anonymous.':'Your name and pledge amount will appear publicly. Only confirmed payments count as received.'):hide.checked?'Your amount will appear under Anonymous. Your name won’t be sent.':'Your name and amount will appear on this memorial once confirmed.'
+}
+let fundTimer
+function countdown(q){
+ const box=$('#fundClock')
+ if(!box||!q.deadline||!q.goals.length)return
+ const end=Date.parse(q.deadline+'+03:00')
+ function tick(){
+ const left=Math.ceil((end-Date.now())/1000)
+ if(q.closed||!(left>0)){
+ clearInterval(fundTimer)
+ box.innerHTML='<strong>New pledges have closed</strong>'
+
+ return
+ }
+ const vals=[Math.floor(left/86400),Math.floor(left/3600)%24,Math.floor(left/60)%60,left%60]
+ if(!box.firstChild)box.innerHTML=`<div>${icon(1)}<div><strong>Pledge deadline</strong><time datetime="${q.deadline}+03:00">${dateLabel(q.deadline)}</time></div></div><div role=timer aria-live=off>${['Days','Hours','Mins','Secs'].map(label=>`<span><b></b>${label}</span>`).join('')}</div>`
+ box.querySelectorAll('b').forEach((el,i)=>{const s=String(vals[i]).padStart(2,'0');if(el.textContent!==s)el.textContent=s})
+ }
+ fundTimer=setInterval(tick,1000);tick()
+}
+
+function publicPage(){
+ const q=preview?{...p,deadline:p.effective,goals:p.open?p.goals:[],tributes:p.tributes.filter(t=>['Approved','Featured'].includes(t.state))}:p
+ if(preview)for(const k of p.hidden)delete q[k]
+ document.title=q.name+' · Sendoff'
+ tools.innerHTML=preview?btn('back','← Back to dashboard','solid'):(p.example?btn('start','Create a memorial','solid'):committee)+btn('share','Share ↗','solid')
+ const schedule=block('Memorial service',q.service)+block('Burial',[q.burialAt&&!(preview&&p.hidden.includes('burial'))?dateLabel(q.burialAt):'',q.burial].filter(Boolean).join('\n'))+block('Order of service',q.programme)+block('Directions',q.directions)+(q.stream?`<a class="pill line" href="${esc(q.stream)}" target=_blank rel=noopener>Watch livestream ↗</a>`:'')
+ const tabs=['Overview',(schedule||q.events?.length)&&'Programme',q.goals.length&&'Give',q.tributes&&'Tributes',q.updates&&'Updates']
+ const tribute=t=>`<article class=memory>${t.state==='Featured'?'<small>Featured by the family</small>':''}<p class=quote>“${esc(t.text)}”</p>— ${esc(t.author)}</article>`
+ const write=preview||p.example||p.archived?'':btn('write',icon(3)+' Leave a tribute','solid')
+ const about=`<div>${q.goals.slice(0,1).map(g=>goal(g)).join('')}${q.goals.length?btn('list','Contributions & pledges →','line'):''}${q.story?`<article><small>${sprig} In remembrance</small><h2>Life story</h2><p class=story>${esc(q.story)}</p></article>`:''}${q.tributes?.filter(t=>t.state==='Featured').map(tribute).join('')||''}${q.updates?`<article><h3>Family updates</h3><p>${esc(q.updates)}</p></article>`:''}</div>`
+ const side=`<div>${eventsView(q)}${q.goals.length>1?btn('Give','See all family goals →','line'):''}${schedule?`<article class=tint><small>Funeral programme</small>${block('Memorial service',q.service)}${block('Burial',[q.burialAt&&!(preview&&p.hidden.includes('burial'))?dateLabel(q.burialAt):'',q.burial].filter(Boolean).join('\n'))}${btn('Programme','View programme →','line')}</article>`:''}</div>`
+ const body={Overview:`<section>${about}${side}</section>${payments(q)}`,Programme:`${eventsView(q)}<article><h2>Funeral programme</h2>${schedule}</article>`,Give:`<h2>Give in their memory</h2><p>Choose a family goal. The green amount is received. Gold shows outstanding pledges.</p><div class=cards>${paged('goals',q.goals,g=>goal(g),4)}</div>${payments(q)}`,Tributes:`<h2>Tributes</h2>${write}<p>Free to post · Reviewed by the family</p>${paged('tributes',q.tributes||[],tribute)}`,Updates:`<article><h2>Family updates</h2><p>${esc(q.updates)}</p></article>`}
+ main.innerHTML=`<div class="hero ${q.theme||'lake'}"><div>${q.photo?`<img alt="${esc(q.name)}" src="${q.photo}">`:sprig}<small>In loving memory of</small><h1>${esc(q.name)}</h1><div class=dates>${esc(q.years)}</div>${esc(q.location)}<div class=actions>${write}${q.goals.length?btn('Give',icon(2)+' Give in their memory','light'):''}</div>${q.music&&q.music!=='off'?btn('music',musicLabel()):''}</div></div>${nav(tabs,tab)}<div id=fundClock></div><div class=wrap><div class=flag>${preview?'Family preview · Visitor submissions disabled':q.example?note+btn('start','Create a page like Jasper’s →','solid'):q.archived?'Archived fictional preview':q.goals.length?q.live?'M-Pesa available · '+percent(q.bps)+' platform fee':'Pledges only · Treasurer verification pending':''}</div>${body[tab]}</div>`
+ clearInterval(fundTimer);countdown(q)
+}
+const fields={name:'Full name',years:'Life dates',location:'Town or county',story:'Life story',service:'Service date, time and venue',burial:'Burial venue and directions',programme:'Funeral programme',directions:'Directions',stream:'Livestream URL',updates:'Family updates'}
+const hide=k=>`<label class=check><input type=checkbox name=hidden value="${k}" ${p.hidden.includes(k)?'checked':''}> Hide ${k==='stream'?'livestream':k} from visitors</label>`
+function editPage(group){
+ const groups={Story:['name','years','location','story'],Programme:['service','burial','programme','directions','stream'],Updates:['updates'],Appearance:[],Tributes:[]}
+ const keys=groups[group]
+ const select=(k,l,choices)=>`<label>${l}<select name="${k}">${Object.entries(choices).map(([value,title])=>`<option value="${value}" ${p[k]===value?'selected':''}>${title}</option>`).join('')}</select></label>`
+ const body=keys.map(k=>`<div class=field>${['name','years','location','stream'].includes(k)?input(k,fields[k],p[k],k==='stream'?'url':'text',k==='name'?'required maxlength=90':''):area(k,fields[k],p[k])}${k==='name'?'':hide(k)}</div>`).join('')
+ const style=group==='Appearance'?input('picture','Portrait','','file','accept="image/*"')+(p.photo?'<label class=check><input type=checkbox name=removePhoto>Remove current portrait</label>':'')+hide('photo')+select('theme','Cover theme',{lake:'Lake Victoria',dawn:'Warm dawn',grove:'Evergreen'})+select('music','Optional music · plays on request',{off:'No music',lake:'Still waters',bells:'Morning bells'}):''
+ modal(group,form('save',body+style+(group==='Programme'?input('burialAt','Burial date and time (Kenya)',p.burialAt,'datetime-local')+'<p class=fine>Unless you set a separate deadline, pledges close 24 hours before burial.</p>':'')+(group==='Tributes'?hide('tributes'):'')+btn('close','Cancel','line'),'Save page'))
+}
+function editGoal(id,kit){
+ const g=p.goals.find(x=>x.id===id)||(kit?{name:kit[0],unitName:kit[1],unit:kit[2],target:kit[3],description:kit[4]}:{})
+ modal(id?'Edit goal':'Add a goal',form('goal',`<input type=hidden name=id value="${g.id||''}">`+input('title','Goal name',g.name,'text','required maxlength=80 placeholder="Transport, flowers or a family fund"')+amount('target','Target (KSh)',g.target)+area('description','How will it help?',g.description,'maxlength=300')+input('unitName','Optional sponsorship unit',g.unitName,'text','maxlength=32 placeholder="Meal, seat or friend"')+amount('unit','Amount per unit (optional)',g.unit,false)+`<label class=check><input type=checkbox name=legacy ${g.legacy?'checked':''}> Legacy gift in their memory</label>`+btn('close','Cancel','line'),id?'Save goal':'Approve goal'))
+}
+const available=()=>!p.open?'Off':p.effective&&Date.parse(p.effective+'+03:00')<=Date.now()?'Pledges closed':'On'
+function deadlineControl(){
+ return '<article class=tint><small>Pledge deadline</small><h3>'+(p.effective?dateLabel(p.effective):'No deadline yet')+'</h3><p>'+(p.deadline?'Custom deadline. ': 'Automatically set one day before burial. ')+'Only new pledges close. People can still contribute or fulfil a pledge.</p>'+btn('deadline',p.effective?'Edit deadline':'Set deadline','line')+'</article>'
+}
+function manage(){clearInterval(fundTimer);
+ preview=false
+
+ document.title=p.name+' · Committee'
+ tools.innerHTML=btn('home','My pages')+btn('preview','Preview ↗','line')
+ const total=p.goals.reduce((n,g)=>n+g.raised,0),pending=p.tributes.filter(t=>t.state==='Pending').length
+ const publish=p.published?btn('share','Share memorial ↗','solid'):btn('publish','Approve & publish','solid')
+ const tasks=[['Story','Name & life story',p.story],['Appearance','Portrait, theme & music',p.photo],['Programme','Funeral programme',p.service||p.programme],['Updates','Family updates',p.updates],['Tributes','Tribute visibility',!p.hidden.includes('tributes')]]
+ const overview=`<section><div><article><h3>Memorial details</h3><p>Choose what visitors see. You can add more after publishing.</p>${tasks.map(([k,l,v])=>btn('edit:'+k,`<span>${v?'✓':'＋'}</span> ${l}<b>Edit →</b>`,'row')).join('')}</article>${eventsView(p,true)}</div>
+ <div><article class=tint><small>${p.published?'Shared link':'Proposed address'}</small><h3>${p.published?link:slug+'.sendoff.site'}</h3><p>Anyone with the published link can view it. Search indexing is off.</p>${p.published?`<a target=_blank class="pill line" href="${link}">Open shared link ↗</a> ${btn('copy','Copy link')}`:btn('preview','Review draft →','line')}</article>
+ <article><h3>Website Manager</h3><p>Sign in with <b>${esc(slug)}</b> and your password. Keep the password private.</p>${btn('exit','Sign out','line')}${p.published?btn('unpublish','Unpublish'):''}</article></div></section>`
+ const team=teamView()
+ const fund=`<article><div class=spread><h3>Fundraising · ${available()}</h3>${btn('toggle',p.open?'Stop fundraising':'Enable fundraising','line')}</div><p>Closing fundraising keeps the memorial open.</p>${btn('editGoal','Add goal','solid')}</article>${releasePanel()}${deadlineControl()}${kitButtons()}<div class=cards>${paged('editGoals',p.goals,g=>goal(g,true),4)}</div>`
+ const memories=reviews()
+ const programme=eventsView(p,true)+'<article><h3>Travel & service</h3>'+btn('edit:Programme','Edit programme','line')+btn('edit:Updates','Edit notices','line')+block('Service',p.service)+block('Burial',p.burialAt?dateLabel(p.burialAt):p.burial)+block('Programme',p.programme)+block('Directions',p.directions)+'</article>'
+ const activity='<article><h3>Committee activity</h3>'+(!p.activity?.length?'No changes yet.':paged('activity',p.activity,x=>`<div class=payment><div><strong>${esc(x.action)}</strong><div class=fine>${esc(x.actor)} · ${esc(x.role)} · ${dateLabel(x.at)}</div></div></div>`))+'</article>'
+ const summary=numbers([['Confirmed',cash(total),'dash:Ledger'],['Pledged',cash(p.goals.reduce((s,g)=>s+g.pledged,0)),'dash:Fundraising'],['Awaiting review',pending,'dash:Tributes'],['Gatherings',p.events?.length||0,'dash:Programme']])
+ const content={Overview:summary+overview,Programme:programme,Recipient:team,Fundraising:fund,Tributes:memories,Activity:activity}
+ panel(p.name,'Website Manager',managerTabs,section,content[section],`<span class=state>${p.published?'Published · Unlisted':'Private draft'}</span>`+publish)
+}
+let rows
+const pages={}
+function paged(group,items,render,count=6){
+ const total=Math.ceil(items.length/count)
+ const index=pages[group]=Math.min(pages[group]||0,Math.max(total-1,0))
+ return `<div class="paged ${group}" id="page-${group}">${items.slice(index*count,(index+1)*count).map(render).join('')}${total>1?`<div class=paging>${index?btn('page:'+group+':-1','← Previous','line'):'<span></span>'}<span>${index+1} / ${total}</span>${index+1<total?btn('page:'+group+':1','Next →','line'):'<span></span>'}</div>`:''}</div>`
+}
+const percent=bps=>Number(bps/100).toFixed(2).replace(/\.00$/,'')+'%'
+const pledgeClosed=()=>p.closed||!!p.deadline&&Date.now()>=Date.parse(p.deadline+'+03:00')
+const labels={Admin:'View memorial status and refresh treasurer payout status',SuperAdmin:'Review platform finances and fee policy, and manage Admins'}
+const managerTabs=['Overview','Programme','Recipient','Fundraising','Tributes','Ledger','Activity']
+const symbols={Overview:0,Programme:1,Recipient:3,Fundraising:2,Tributes:3,Ledger:4,Activity:1,Memorials:4,Finance:2,Staff:3,Fees:4,Audit:1,Updates:3,Events:1,Reports:4,Recipients:1}
+function panel(title,role,tabs,current,body,action='',prefix='dash'){
+ main.innerHTML=`<div class=control><aside><small>Sendoff · Kenya</small><h3>${role}</h3><div class=rail>${tabs.map(t=>btn(prefix+':'+t,icon(symbols[t]??4)+t,t===current?'selected':'')).join('')}</div></aside><div class=desk><div class=spread><div><small>${role} · ${current}</small><h1>${esc(title)}</h1></div><div class=actions>${action}</div></div>${body}<div class=flag>${p.archived?'Archived example · Read only':''}</div></div></div>`
+ $('.rail .selected')?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+const numbers=entries=>`<div class=metricsGrid>${entries.map(([label,value,action])=>action?btn(action,`${label}<strong>${value}</strong>`,'metric'):`<div class=metric>${label}<strong>${value}</strong></div>`).join('')}</div>`
+function people(team,platform=false){
+ const roles=p.role==='Owner'?['Admin','SuperAdmin']:['Admin']
+ return `<article><div class=spread><h3>${platform?'Platform access':'Committee access'}</h3>${btn('grant','Add member','solid')}</div>${roles.map(role=>`<p><b>${role}</b> · ${labels[role]}</p>`).join('')}${paged('members',team,m=>`<div class=payment><div>${esc(m.name)}<div class=fine>${m.role} · ${dateLabel(m.at)}</div></div>${roles.includes(m.role)?btn('revokeAsk:'+m.id,'Revoke','line'):''}</div>`)}</article>`
+}
+function grantForm(){
+ const roles=p.role==='Owner'?['Admin','SuperAdmin']:['Admin']
+ modal('Add member',form('staffAdd',input('label','Full name','','text','required maxlength=70')+`<label>Access<select name=role>${roles.map(role=>`<option>${role}</option>`).join('')}</select></label>${roles.map(role=>`<p class=fine>${role} · ${labels[role]}</p>`).join('')}<p>Keep the private link with the named person. You can revoke it at any time.</p>`,'Create private link'))
+}
+let office='Overview',idx=0,filterBy='All',sequence=0
+async function reloadPlatform(){
+ const version=++sequence
+ const data=await api('owner',{section:office,index:idx,filter:filterBy})
+ if(version!==sequence)return
+ p=data;ownerView()
+}
+const kes=n=>cash((n||0)/100)
+function previewReport(){
+ const source=p.liveSnapshot||p.register,rows=[]
+ const m={gross:0,collected:0,fees:0,sent:0,payouts:0,held:0,cost:0,reserved:0,withdrawn:0}
+ for(const x of source){
+ for(const c of x.collections||[]){
+ m.gross+=c.amount*100;m.fees+=c.feeMinor;m.collected++
+ if(office==='Contributions')rows.push({name:x.name,minor:100*c.amount,fee:c.feeMinor,bps:c.bps,state:c.status,occurred:c.confirmed,reference:c.checkout})
+ }
+ for(const t of x.transfers||[]){
+ if(t.status==='Paid'){m.sent+=t.amount_minor;m.payouts++;m.cost+=t.costMinor||0}else m.held++
+ if(office==='Payouts')rows.push({name:x.name,minor:t.amount_minor,recipient:t.recipient,automatic:t.automatic,cost:t.costMinor,state:t.status,occurred:t.completed||t.at,reference:t.receipt||t.id})
+ }
+ }
+ const items=p.register.filter(x=>!x.testCompleted)
+ Object.assign(m,{memorials:items.length,published:items.filter(x=>x.published).length,raising:items.filter(x=>x.open&&x.published).length})
+ const filtered=office==='Memorials'?items:rows.filter(x=>filterBy==='All'||filterBy===x.state).sort((x,y)=>y.occurred.localeCompare(x.occurred))
+ return {metrics:m,records:filtered.slice(idx*20,idx*20+20),total:filtered.length}
+}
+function pager(total){
+ return total>20||idx?`<div class=spread>${idx?btn('browse:-1','← Previous','line'):''}<span>${idx*20+1}–${Math.min(total,idx*20+20)} of ${total}</span>${(idx+1)*20<total?btn('browse:1','Next →','line'):''}</div>`:''
+}
+function graph(m){
+ if(!m.week)return ''
+ const max=Math.max(1,...m.week.map(x=>x.gross))
+ return `<article><small>Last 7 days · Kenya</small><h3>Confirmed contributions</h3><div class=weekly>${m.week.map(x=>`<div title="${kes(x.gross)}"><b>${x.gross?cash(x.gross/100).slice(4):'0'}</b><i style="height:${Math.max(2,90*x.gross/max)}px"></i>${x.day.slice(8)}/${x.day.slice(5,7)}</div>`).join('')}</div><div class=fine>Amounts in KSh · ${m.todayCount} confirmed today</div></article>`
+}
+function activityPage(records,total,payout){
+ const tabs=payout?['All','Pending','Sending','Review','Paid']:['All','Confirmed','Pending','Failed','Pledged']
+ return `<article><div class=spread><h3>${total} ${payout?'treasurer payouts':'contributions'}</h3>${btn(payout&&p.metrics?'refreshPayouts':'refreshOffice',payout?'Refresh payouts':'Refresh contributions','line')}</div>
+ <div class=filters>${tabs.map(x=>btn('state:'+x,x===filterBy?'✓ '+x:x,x===filterBy?'solid':'line')).join('')}</div>
+ ${payout?'<p class=fine>Refresh checks recorded status and restarts eligible automatic payouts. Pending and uncertain transfers stay reserved.</p>':''}
+ ${records.map(x=>`<div class="payment activityRow"><div><strong>${esc(x.name)}</strong><div class=fine>${dateLabel(x.occurred)} · ${esc(x.state)}</div>
+ ${payout?`<div>${x.automatic?'Automatic':'Manual'} ${esc(x.recipient)}</div>`:''}
+ ${x.reference?`<div class=receipt>${payout&&x.state==='Paid'?'M-Pesa receipt':payout?'Conversation ID':'STK checkout ID'} <code>${esc(x.reference)}</code></div>`:''}
+ ${x.id&&((payout&&x.state!=='Paid')||(!payout&&x.state==='Pending'))?btn('recheck:'+x.id,payout?'Refresh status':'Check with M-Pesa','line'):''}</div>
+ ${x.minor?`<div class=paymentAmount><b>${kes(x.minor)}</b><div class=fine>${payout?'M-Pesa cost '+kes(x.cost):x.state==='Confirmed'?percent(x.bps)+' fee · '+kes(x.fee)+'<br>Family balance '+kes(x.minor-x.fee):'No fee'}</div></div>`:''}</div>`).join('')||'<p>No matching transactions.</p>'}
+ ${pager(total)}</article>`
+}
+function wallet(m,records,total){
+ const available=m.fees-m.reserved,max=maxTransfer(available,1)
+ let control='<p>Read-only snapshot. Use the hosted Owner dashboard to withdraw.</p>'
+ if(p.metrics){
+ control='<p>Saved M-Pesa number · '+esc(p.destination)+'</p>'
+ if(m.blocked)control+='<p>Withdrawal awaiting confirmation. Funds are reserved.</p>'
+ else if(!max||!p.destination)control+='<p>No withdrawal available yet.</p>'
+ else control+=form('quoteWithdrawal',input('amount','Amount to receive (KSh)',max,'number','min=1 step=1 required max='+max)+'<p class=fine>The M-Pesa charge comes from the available fee balance.</p>','Review withdrawal')
+ }
+ return `<article class=tint><small>Available to withdraw</small><h2>${kes(available)}</h2>${control}</article>
+ ${numbers([['Fees earned',kes(m.fees)],['Withdrawn',kes(m.withdrawn)],['Transfer costs',kes(m.withdrawalCost)],['On hold',kes(m.reserved-m.withdrawn-(m.withdrawalCost||0))]])}
+ <article><h3>Withdrawal history</h3>${records.map(x=>`<div class=payment><div>${dateLabel(x.completed||x.at)} · ${esc(x.status)}<div class=fine>${esc(x.receipt||x.conversation_id||x.id)}</div></div><div>${kes(x.amount_minor)}<div class=fine>Cost ${kes(x.cost)}</div></div></div>`).join('')||'No withdrawals yet.'}${pager(total)}</article>`
+}
+function ownerView(){
+ const {bps,changes,role}=p,admin=role==='Admin',owner=role==='Owner'
+ const {metrics:m,records,total}=p.metrics?p:previewReport()
+ const items=p.metrics?p.register:records
+ document.title='Sendoff · '+office
+ tools.innerHTML=btn('refreshOffice','Refresh','line')+btn('logout','Sign out')
+ const stats=numbers([['Memorials',m.memorials,'office:Memorials'],['Published',m.published,'office:Memorials'],['Raising funds',m.raising,'office:Memorials'],['Unsettled payouts',m.held,'office:Payouts']])
+ const summary=admin?'':`<div class=earnings><div><small>${p.metrics?'M-Pesa · All time':'Read-only snapshot'}</small><h2>Platform fees earned</h2><strong>${kes(m.fees)}</strong>${owner?btn('office:Withdrawals','Withdrawals →','light'):''}</div><div><div>Contributions (${m.collected}) <b>${kes(m.gross)}</b></div><div>Treasurer payouts (${m.payouts}) <b>${kes(m.sent)}</b></div><div>M-Pesa payout costs <b>${kes(m.cost)}</b></div><div>Awaiting settlement <b>${kes(m.gross-m.fees-m.sent-m.cost)}</b></div></div></div>`+numbers([['Today',p.metrics?kes(m.today):'—','office:Contributions'],['Pledges',p.metrics?kes(m.pledged):'—','office:Contributions'],['Platform fee',percent(bps),'office:Fees'],owner?['Fees available',kes(m.fees-m.reserved),'office:Withdrawals']:['Paid payouts',m.payouts,'office:Payouts']])+graph(m)
+ const alert=owner&&p.metrics&&(!p.tariffs||Date.now()-Date.parse(p.tariffs.at)>36*3600000||p.tariffs.states.some(s=>s!=='Unchanged'&&s!=='First observation'))?btn('office:Fees','Tariff check needs attention →','line'):''
+ const views={Overview:alert+summary+stats,Memorials:''}
+ if(office==='Memorials')views.Memorials=`<article><h3>Memorial register</h3>${items.map(x=>`<div class=payment><div><strong>${esc(x.name)}</strong><div class=fine>${x.published?'Published':'Draft'} · Fundraising ${x.open?'on':'off'}</div>${owner?settlement(x):''}</div>${x.published?`<a class="line pill" href="/m/${esc(x.slug)}" target=_blank rel=noopener>View ↗</a>`:''}</div>`).join('')||'No memorials yet.'}${pager(total)}</article>`
+ if(!admin)views.Contributions=office==='Contributions'?activityPage(records,total,false):''
+ views.Payouts=office==='Payouts'?activityPage(records,total,true):''
+ if(owner)views.Withdrawals=office==='Withdrawals'?wallet(m,records,total):''
+ if(!admin){
+ views.Staff=people(p.staff,true)
+ views.Fees=`<article><small>Kenya · M-Pesa</small><h2>Platform fee · ${percent(bps)}</h2><p>The platform fee applies to confirmed payments. Business Bouquet collection costs are payer-side. Registered M-Pesa transfers cost KSh 0 through 100, 5 through 1,500, 9 through 5,000, 11 through 20,000 and 13 through 250,000. The payout balance covers this cost.</p>${owner?form('setFee',input('percent','Platform fee (%)',bps/100,'number','min=0 max=100 required step=0.01')+'<p id=quote></p>','Save fee'):'Read only'}</article>`
+ if(owner&&p.metrics)views.Fees+='<article><h3>Safaricom tariff watch</h3><p>Daily document comparison · 05:00 EAT. Changes require review before rates are updated.</p>'+(p.tariffs?block('Last check',dateLabel(p.tariffs.at))+block('B2C tariff',p.tariffs.states[0])+block('Paybill tariff',p.tariffs.states[1]):'<p>First comparison pending.</p>')+btn('checkTariffs','Check now','line')+'</article>'
+ views.Audit=`<article><h3>Fee changes</h3>${changes.length?paged('history',changes,x=>`<p>${percent(x.from)} → ${percent(x.to)} · ${dateLabel(x.at)}</p>`):'No changes'}</article><article><h3>Staff access history</h3>${p.accessLog.length?paged('access',p.accessLog,x=>`<p>${esc(x.label)} · ${x.action} ${x.role} · ${dateLabel(x.at)}</p>`):'No changes'}</article>`
+ }
+ if(!views[office])office='Overview'
+ panel(office==='Overview'?'Platform dashboard':office,role,Object.keys(views),office,views[office],'','office')
+ if($('#setFee'))feeExample()
+}
+
+let ledgerFilter='All'
+function ledgerPanel(paid,fees){
+ const all=rows.slice(1).reverse(), filtered=all.filter(r=>ledgerFilter==='All'||r[0]===ledgerFilter)
+ const totals=numbers([['Confirmed',cash(paid)],['Pledged',cash(all.filter(r=>r[0]==='Pledged').reduce((s,r)=>s+r[1],0))],['Platform fees',cash(fees)],['Family net',cash(paid-fees)]])
+ const report=`<article><h3>Treasurer transfers</h3>${p.automatic?'<p>Automatic payouts on</p>':''}Available ${cash(p.balance/100)}${transferList(p)}</article><article><h3>Goal reconciliation</h3>${p.goals.map(g=>`<div class=payment><div>${esc(g.name)}<div class=fine>${cash(g.raised)} confirmed · ${cash(g.pledged)} pledged</div></div><b>${cash(g.target)} goal</b></div>`).join('')}</article>`
+ const recipients=`<article><h3>Recipient history</h3>${paged('audit',p.audit.slice().reverse(),x=>`<p>${dateLabel(x.at)} · ${esc(x.actor)} · ${esc(x.from)} → ${esc(x.to)}</p>`)}</article>`
+ const entries=`<article><div class=spread><h3>Transactions</h3>${btn('csv','Export CSV','solid')}</div><div class=filters>${['All','Confirmed','Pledged'].map(t=>btn('filter:'+t,t,ledgerFilter===t?'solid':'line')).join('')}</div>${filtered.length?paged('entries',filtered,r=>`<details><summary>${esc(r[9]||'Anonymous')} · ${cash(r[1])} · ${r[0]}</summary><p>${esc(r[2])} · ${dateLabel(r[4])}</p>${block('Gathering',r[12])}${block('Private note',r[3])}<p>${esc(r[5])}</p>${r[0]==='Confirmed'?'Fee '+cash(r[10])+' · Net '+cash(r[11]):'No fee yet'}<p class=fine>${esc(r[7]||r[6])} ${esc(r[14])}</p>${r[14]==='Pending'?btn('ledgerCheck:'+r[6],'Verify payment','line'):''}</details>`):'<p>No matching transactions.</p>'}</article>`
+
+ panel(p.name,'Website Manager',managerTabs,'Ledger',totals+entries+report+recipients)
+}
+function reviews(){
+ return `<div class=spread><h2>Family review</h2>${btn('refresh','Refresh tributes','line')}</div>${p.tributes.length?paged('reviews',p.tributes,t=>`<article>${esc(t.author)} · ${t.state}<p>${esc(t.text)}</p>${['Approved','Featured','Hidden'].map((s,i)=>btn(s+':'+t.id,['Approve','Feature','Hide'][i],'line')).join('')}</article>`):'<p>New tributes will appear here for approval before visitors can see them.</p>'}`
+
+}
+function feeExample(){
+ const x=Number($('#setFee input').value)
+ $('#quote').textContent=x>=0&&x<=100?`On a KSh 1,000 gift, Sendoff would retain ${cash(Math.round(x*100)/10)} and the family would receive ${cash(1000-Math.round(x*100)/10)}.`:'Enter 0 to 100.'
+}
+function treasurerFields(c={}){
+ return `<fieldset><legend>Committee treasurer</legend>${input('treasurerName','Treasurer’s full names',c.name,'text','required maxlength=100 placeholder="e.g. Mary Akinyi Otieno"')}${input('phone','M-Pesa number',c.number,'tel','required maxlength=25 placeholder="07XX XXX XXX or +254…"')}<div class=fine>Private to the committee. The treasurer does not need a login.</div><label class=check><input type=checkbox name=approve required>I approve this proposed receiving account for the family.</label></fieldset>`
+}
+function teamView(){
+ const c=p.contact
+ return `<article><small>Proposed recipient</small><h3>${esc(c?.name)}</h3><p>${esc(c?.number)}</p><p>Changes require your manager password and appear in the ledger. M-Pesa ${p.approved===p.recipient?p.verification==='provider'?'verified':'self-confirmed':'verification pending'}. ${p.automatic?'Confirmed funds are sent automatically after fees.':''}</p>${btn('changeTreasurer','Change treasurer','line')}</article>`
+}
+function dateLabel(iso){
+ return new Date(iso.length===16?iso+'+03:00':iso).toLocaleString('en-KE',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})+' EAT'
+}
+function editEvent(id){
+ const e=p.events?.find(x=>x.id===id)||{}
+ modal(id?'Edit gathering':'Add a gathering',form('event',`<input type=hidden name=id value="${id||''}">`+input('title','Event name',e.title,'text','required placeholder="Harambee, vigil or family meeting"')+input('when','Date and time in Kenya',e.when,'datetime-local','required')+input('venue','Venue or meeting point',e.venue,'text','required')+area('details','Message to guests',e.details,'maxlength=400')+`<label>Collect contributions for<select name=goal><option value="">No fundraising for this event</option>${p.goals.map(g=>`<option value="${g.id}" ${e.goal===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></label>`+btn('close','Cancel','line'),'Save gathering'))
+}
+function eventsView(q,edit=false){
+ if(!edit&&!q.events?.length)return ''
+ return `<article class=tint><small>Before the funeral</small><h3>Family gatherings</h3>${paged('gatherings',q.events||[],e=>`<div class=gathering><b>${esc(e.title)}</b><p>${dateLabel(e.when)}<br>${esc(e.venue)}</p><p>${esc(e.details)}</p>${edit?btn('event:'+e.id,'Edit','line')+btn('removeEvent:'+e.id,'Remove'):!preview&&q.goals.some(g=>g.id===e.goal)?btn('eventGive:'+e.id,'Support this gathering','solid'):''}</div>`,3)}${edit?btn('event','Add gathering','solid'):''}</article>`
+}
+const kits={
+ friends:['100 friends challenge','friend',500,50000,'Invite 100 friends to give KSh 500 each towards funeral costs.'],
+ food:['Share a meal','meal',300,30000,'Help serve lunch to family and friends after the burial.'],
+ bus:['Bring the family home','seat',1000,40000,'Help cover bus fare for relatives travelling to the funeral.'],
+ flowers:['Flowers of remembrance','bouquet',1500,15000,'Help the family arrange flowers for the service.']
+}
+function kitButtons(){
+ return `<article class=tint><small>Ways to raise funds</small><h3>Give people a specific way to help</h3><p>Choose a starting idea and edit the amount or target before approval.</p>${Object.entries(kits).map(([k,v])=>btn('kit:'+k,`${v[0]} · ${cash(v[2])}`,'line')).join('')}</article>`
+}
+function units(g){
+ if(!g.unit)return ''
+ return `<div class=units>${cash(g.unit)} per ${esc(g.unitName)} · ${Math.floor(g.raised/g.unit)} of ${Math.ceil(g.target/g.unit)} fully funded</div>`
+}
+function ledger(){
+ tools.innerHTML=btn('back','Dashboard')+btn('ledger','Refresh','line')
+ const sum=fn=>p.ledger.reduce((s,r)=>s+fn(r),0)
+ const paid=sum(r=>r.status==='Confirmed'?r.amount:0),fees=sum(r=>r.feeMinor||0)/100
+ rows=[['Status','KES','Goal','Private note','Created UTC','Recipient','Checkout','Event','Confirmed UTC','Contributor','Fee KES','Net KES','Gathering','Rate %','Provider state'],...p.ledger.map(r=>[r.status,r.amount,p.goals.find(g=>g.id===r.goal)?.name,r.note,r.at,r.recipient,r.checkout||r.id,r.event,r.confirmed,r.publicName||r.pledger,(r.feeMinor||0)/100,r.status==='Confirmed'?(r.netMinor??r.amount*100)/100:0,r.gathering,(r.bps||0)/100,r.payment])]
+ ledgerPanel(paid,fees)
+}
+
+ async function load(a=['manager','chair'].includes(mode)?'manage':'read'){
+ p=await api(a)
+ ;({manage,ledger,read:publicPage})[a]()
+}
+function switchTo(name){
+ section=name
+ if(name==='Ledger')return load('ledger')
+ return load('manage')
+}
+async function act(a){
+ const [cmd,id,extra]=a.split(':')
+ if(cmd==='checkTariffs'){await api('checkTariffs');await reloadPlatform();return}
+ if(cmd==='refreshPayouts'){
+ const result=await api('refreshPayouts')
+ await reloadPlatform()
+ return notice('Payouts refreshed · '+result.checked+' eligible queues checked')
+ }
+ if(cmd==='pickMilestone'){
+ const field=dialog.querySelector('[name=milestone]')
+ field.value=id;field.dispatchEvent(new Event('input',{bubbles:true}));return
+ }
+ if(cmd==='editMilestone')return modal('Payout timing',form('milestone',milestoneFields(p.milestone||10)+'<p>Saving a milestone at or below the available balance can trigger an immediate automatic transfer.</p>','Save milestone'))
+ if(cmd==='early'){
+ const amount=maxTransfer(p.availableMinor)
+ return modal('Release balance now?',block('Approved treasurer',p.recipient)+'<p>Send '+cash(amount)+' with an M-Pesa charge of '+cash(b2cFee(amount))+'. Your milestone stays the same.</p>'+btn('close','Cancel')+btn('earlyConfirm','Send '+cash(amount),'solid'))
+ }
+ if(cmd==='earlyConfirm'){
+ const r=await api('releaseBalance',{recipient:p.recipient,amount:maxTransfer(p.availableMinor),transferCount:p.transferCount})
+ dialog.close();await load();return notice('Transfer · '+r.status)
+ }
+ if(cmd==='ledgerCheck'){await api('checkPayment',{ref:p.ledger.find(r=>r.checkout===id).id});return load('ledger')}
+ if(cmd==='check')return checkPayment(id,localStorage['mpesa:'+slug+':'+id])
+ if(cmd==='promise'||cmd==='pay')return give(id,p.events?.find(e=>e.id===extra),cmd==='pay')
+ if(cmd==='fulfil'){
+ const r=p.contributions.find(x=>x.ticket===id)
+ return modal('Pay pledged '+cash(r.amount),form('fulfil',input('ticket','',id,'hidden')+payFields(),'Request M-Pesa prompt'))
+ }
+ if(ownerRoute&&['query','transfer','recipientReview','release','authorize','auto','manual','disableAuto'].includes(cmd)){
+ const x=p.register.find(y=>y.slug===id),amount=maxTransfer(x.balance)
+ if(cmd==='manual')return modal('Switch to manual payouts?',block(esc(x.name),x.recipient)+'<p>Collections stay open. Transfers already submitted may still complete.</p>'+btn('close','Cancel')+btn('disableAuto:'+id,'Switch to manual','solid'))
+ if(cmd==='transfer')return modal('Send '+cash(amount)+' by M-Pesa?',block(esc(x.name),x.recipient)+'<p>M-Pesa cost '+cash(b2cFee(amount))+' · Total debit '+cash(amount+b2cFee(amount))+'</p>'+btn('close','Cancel')+btn('release:'+id,'Send '+cash(amount),'solid'))
+ if(cmd==='recipientReview'&&x.live)return modal('Pause M-Pesa?',block(esc(x.name),x.recipient)+'<p>This stops new prompts and payouts. Transfers already submitted may still complete.</p>'+btn('close','Cancel')+btn('authorize:'+id,'Pause','solid'))
+ if(cmd==='recipientReview'||cmd==='auto')return modal('Enable automatic payouts?',block(esc(x.name),x.recipient)+'<p>Send the available balance at the family’s chosen milestone after the '+percent(p.bps)+' platform fee. '+(amount?'The current balance of '+cash(x.balance/100)+' will also be queued. ':'')+'No further approval is needed unless the recipient changes or a transfer needs review.</p>'+btn('close','Cancel')+btn('authorize:'+id+':auto','Enable automatic payouts','solid'))
+ const r=await api(cmd==='query'?'retryCheck':cmd==='release'?'payout':cmd==='disableAuto'?'manualOnly':extra==='auto'?'approveAccount':'pauseAccount',{slug:id,recipient:x.recipient,transferCount:x.transferCount??x.transfers.length,amount,ref:extra,automatic:extra==='auto',balance:x.balance})
+ if(r.fallback){
+ const snapshot={slug:id,recipient:x.recipient,transferCount:x.transferCount??x.transfers.length,amount,automatic:extra==='auto',balance:x.balance}
+ modal('Safaricom lookup unavailable',block('Saved recipient',x.recipient)+form('fallback',input('phoneFirst','International number (+254…)','','tel','required autocomplete=off')+input('phoneSecond','Local number (07… or 01…)','','tel','required autocomplete=off')+'<label class=check><input name=risk type=checkbox required>I confirm this number belongs to the treasurer. A mistake could send funds to the wrong person.</label>',cmd==='release'?'Send '+cash(amount):'Confirm number and enable automatic payouts'))
+ $('#fallback').snapshot=snapshot
+ $('#fallback').operation=cmd==='release'?'payout':'approveAccount'
+ return
+ }
+ dialog.close();await reloadPlatform();notice(r.status||r.payment||'Updated');return
+ }
+ if(cmd==='exit'){await api('logout');return location.replace('/')}
+ if(cmd==='office'||cmd==='state'||cmd==='browse'||cmd==='refreshOffice'){
+ if(cmd==='office'){office=id;idx=0;filterBy='All'}
+ if(cmd==='state'){filterBy=id;idx=0}
+ if(cmd==='browse')idx=Math.max(0,idx+Number(id))
+ await reloadPlatform()
+ if(cmd==='refreshOffice')notice('Updated '+new Date().toLocaleTimeString('en-KE'))
+ return
+ }
+ if(cmd==='recheck'){
+ const row=p.records.find(x=>x.id===id)
+ const r=await api('refreshSettlement',{memorial:row.slug,ref:id,collection:office==='Contributions'})
+ await reloadPlatform();notice(r.status||r.payment||'Updated');return
+ }
+ if(cmd==='sendFees'){
+ const quote=dialog.withdrawal
+ if(!quote)return
+ const r=await api('withdrawFees',quote)
+ dialog.withdrawal=null;dialog.close();await reloadPlatform()
+ notice(r.status==='Pending'?'Submitted. Refresh for confirmation.':'Held for review. Do not resend.');return
+ }
+ if(cmd==='filter'){ledgerFilter=id;pages.entries=0;ledger();return}
+ if(cmd==='grant')return grantForm()
+ if(cmd==='accessCopy'){await navigator.clipboard.writeText($('#accessLink').value);return notice('Private link copied')}
+ if(cmd==='revokeAsk')return modal('Revoke private access?',`<p>This member will lose access immediately.</p>${btn('close','Cancel')}${btn('revoke:'+id,'Revoke access','solid')}`)
+ if(cmd==='revoke'){
+ await api(ownerRoute?'staffRemove':'revoke',{id,revision:p.revision})
+ dialog.close()
+ return ownerRoute?reloadPlatform():load()
+ }
+ if(cmd==='logout'){sessionStorage.removeItem('sendoffOwner');location.replace('/');return}
+ if(cmd==='page'){
+ pages[id]+=Number(a.split(':')[2])
+ if(location.pathname==='/owner')ownerView()
+ else if(['entries','audit'].includes(id))ledger()
+ else if(['chair','manager'].includes(mode)&&!preview)manage()
+ else publicPage()
+ $('#page-'+id)?.scrollIntoView({block:'start'})
+ return
+ }
+ if(cmd==='deadline')return modal('Pledge deadline',form('deadline',input('deadline','Date and time in Kenya',p.deadline,'datetime-local')+'<p>Leave blank to use the day before burial, at the same time in Kenya.</p>'+btn('clearDate','Use default','line'),'Save deadline'))
+ if(cmd==='clearDate'){$('#deadline input').value='';return}
+ if(cmd==='changeTreasurer')return modal('Approve treasurer',form('treasurer',treasurerFields(p.contact)+input('password','Confirm manager password','','password','required autocomplete=current-password')+btn('close','Cancel','line'),'Save and authorize'))
+ if(cmd==='event')return editEvent(id)
+ if(cmd==='removeEvent')return modal('Remove gathering?',`<p>Previous contributions remain in the ledger.</p>${btn('close','Cancel')}${btn('deleteEvent:'+id,'Remove gathering','solid')}`)
+ if(cmd==='deleteEvent'){await api('removeEvent',{id});dialog.close();return load()}
+ if(cmd==='eventGive'){const e=p.events.find(x=>x.id===id);return give(e.goal,e)}
+ if(cmd==='kit')return editGoal('',kits[id])
+ if(cmd==='close')return dialog.close()
+ if(cmd==='home')return account()
+ if(cmd==='menu')return modal('Sendoff',`<a class=row href="/m/jasper">Example memorial ↗</a><a class=row href="#how">How it works</a><a class=row href="#faq">FAQs</a>${committee}${start}`)
+ if(cmd==='start')return setup()
+ if(cmd==='music')return music()
+ if(cmd==='share')return modal('Share memorial',shareBody())
+ if(cmd==='edit')return editPage(id)
+ if(cmd==='editGoal')return editGoal(id)
+ if(cmd==='dash'){dialog.close();await switchTo(id);window.scrollTo(0,0);return}
+ if(cmd==='preview'){
+ preview=true;tab='Overview';publicPage();window.scrollTo(0,0);return
+ }
+ if(cmd==='back'){if(timer)await music();section='Overview';await load();window.scrollTo(0,0);return}
+ if(cmd==='publish'){
+ if(!p.contact)return switchTo('Recipient')
+ return publishPage()
+ }
+ if(cmd==='authorizePublish')return publishPage(true)
+ async function publishPage(authorize=false){
+ await api('publish',{authorize});await load()
+ modal('Your memorial is live',shareBody()+`<a class=row href="${link}" target=_blank>Open shared link ↗</a><p>Track contributions under Ledger.</p>${btn('close','Done')}`)
+ return
+ }
+ if(cmd==='unpublish')return modal('Unpublish this memorial?',`<p>The shared link will stop working until you publish again. The draft and ledger stay available.</p>${btn('close','Cancel')}${btn('withdraw','Unpublish page','solid')}`)
+ if(cmd==='withdraw'){await api('unpublish');dialog.close();return load()}
+
+ if(cmd==='preset'){dialog.querySelector('[name=amount]').value=Number(id).toLocaleString('en-KE');return}
+ if(cmd==='give')return give(id)
+ if(cmd==='list'){tab='Give';publicPage();(document.querySelector('.payment')?.closest('article')||document.querySelector('nav')).scrollIntoView();return}
+
+ if(cmd==='copy'){await navigator.clipboard.writeText(link);dialog.close();return notice('Link copied')}
+ if(cmd==='write')return modal('Leave a tribute',form('tribute',`<p>Free to post. The family reviews every entry.</p><select aria-label="Memory prompt">${prompt.map(t=>`<option>${t}</option>`).join('')}</select>`+area('text','Your memory','','required maxlength=900')+input('author','Display name','','text','required maxlength=60'),'Submit tribute'))
+
+if(cmd==='csv'){
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(x=>'"'+String(x??'').replace(/^(?=\s*[=+@-])/,"'").replaceAll('"','""')+'"').join(',')).join('\r\n')],{type:'text/csv'}))
+ a.download=slug+'.csv';a.click();return
+ }
+ if(cmd==='refresh')return load()
+ if(cmd==='ledger')return load('ledger')
+
+if(['toggle'].includes(cmd)||id){
+ await api(id?'moderate':cmd,{state:cmd,id});await load();notice('Saved');return
+ }
+ if(!['Overview','Programme','Give','Tributes','Updates'].includes(cmd))return
+ tab=cmd;publicPage();$('nav').scrollIntoView()
+}
+async function submit(f){
+ const d=new FormData(f),b=Object.fromEntries(d)
+ if(f.id==='fallback'){
+ const r=await api(f.operation,{...f.snapshot,phoneFirst:b.phoneFirst,phoneSecond:b.phoneSecond,riskAccepted:!!b.risk})
+ dialog.close();await reloadPlatform();notice(r.status||'Number confirmed');return
+ }
+ if(f.id==='login'){const name=b.address.trim().toLowerCase().split('.')[0];await api('login',{slug:name,password:b.password});if(location.pathname==='/m/'+name&&mode==='manager')location.reload();else location.assign('/m/'+name+'#manager');return}
+ if(f.id==='staffAdd'){
+ const {token}=await api(f.id,{...b,revision:p.revision})
+ const address=location.origin+'/owner#staff/'+token
+ modal('Private access ready',`<p>Share only with ${esc(b.label)}. This link is shown once.</p><input id=accessLink readonly value="${address}">${btn('accessCopy','Copy private link','solid')}`)
+ if(ownerRoute)await reloadPlatform();else await load()
+ return
+ }
+ if(f.id==='create'||f.id==='milestone')b.milestone=number(b.milestone)
+ if(f.id==='quoteWithdrawal'){
+ const amount=Number(b.amount),fee=b2cFee(amount)
+ const remaining=(p.metrics.fees-p.metrics.reserved)/100-amount-fee
+ if(remaining<0)throw Error('Amount and M-Pesa fee exceed the available balance.')
+ dialog.withdrawal={amount,fee,request:crypto.randomUUID(),destination:p.destination,confirm:true}
+ modal('Confirm withdrawal',block('Saved M-Pesa number',p.destination)+'<p>You receive '+cash(amount)+'<br>M-Pesa fee '+cash(fee)+'<br>Total debit '+cash(amount+fee)+'<br>Balance after withdrawal '+cash(remaining)+'</p>'+btn('close','Cancel','line')+btn('sendFees','Send '+cash(amount),'solid'))
+ return
+ }
+ if(f.id==='setFee'){p=await api('setFee',{bps:Math.round(Number(b.percent)*100),revision:p.revision});ownerView();notice('Fee saved');return}
+ if(['create','treasurer'].includes(f.id))b.approve=!!b.approve
+ if(f.getAttribute('id')==='create'){
+ const r=await api('create',{...b,target:number(b.target),slug:b.address})
+
+ location.assign('/m/'+b.address+'#manager');return
+ }
+ if(f.getAttribute('id')==='save'){
+ const visibleControls=[...f.querySelectorAll('[name=hidden]')].map(x=>x.value)
+ b.hidden=[...p.hidden.filter(k=>!visibleControls.includes(k)),...d.getAll('hidden')]
+ for(const k of Object.keys(fields))if(!(k in b))b[k]=p[k]||''
+ if(b.picture?.size){
+ const img=await createImageBitmap(b.picture),canvas=document.createElement('canvas')
+ const scale=Math.min(1,800/Math.max(img.width,img.height))
+ canvas.width=img.width*scale;canvas.height=img.height*scale
+ canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height)
+ b.photo=canvas.toDataURL('image/jpeg',.78)
+ }
+ delete b.picture
+ }
+ if(f.getAttribute('id')==='goal'){b.unit=number(b.unit);b.target=number(b.target);b.legacy=!!b.legacy}
+ if(f.getAttribute('id')==='give'){b.amount=number(b.amount);b.pay=!!b.phone;b.hide=!!b.hide}
+ if(f.id==='fulfil')b.token=localStorage[pledgeKey(b.ticket)]
+ if(b.pay||f.id==='fulfil'){b.request=f.dataset.request??=crypto.randomUUID();b.bps=p.bps}
+ const result=await api(f.getAttribute('id'),b)
+ if(result.ticket)localStorage[pledgeKey(result.ticket)]=result.token
+ if(result.payment){localStorage['mpesa:'+slug+':'+result.reference]=b.request;return track(result.reference,b.request)}
+
+ pages.payments=0;dialog.close();await load()
+ if(f.id==='give')modal('Pledge recorded','<p>'+cash(b.amount)+' pledged. No money has been collected.</p>'+btn('close','Done','solid'))
+ else notice(f.getAttribute('id')==='tribute'?'Sent for family review':'Saved')
+}
+
+async function run(fn,button){
+ if(button)button.disabled=true
+ try{await fn()}catch(e){if(dialog.open){dialog.querySelector('.error')?.remove();const msg=document.createElement('p');msg.className='error';msg.textContent=e.message;dialog.append(msg)}else notice(e.message)}
+ finally{if(button)button.disabled=false}
+}
+document.onclick=e=>{if(e.target.closest("dialog a"))dialog.close();const b=e.target.closest('[data-a]');if(b)run(()=>act(b.dataset.a),b)}
+document.onsubmit=e=>{e.preventDefault();run(()=>submit(e.target),e.submitter)}
+
+if(ownerRoute){api('owner').then(data=>{p=data;ownerView()}).catch(()=>main.innerHTML='<div class=wrap><h2>Page unavailable</h2></div>')}
+else if(location.pathname==='/'&&!label){home();if(mode==='create')setup();window.onhashchange=()=>{if(dialog.open)dialog.close()}}
+else {window.onhashchange=()=>location.reload();load().catch(e=>{if(mode==='manager')account();main.innerHTML='<div class=wrap><h2>This memorial isn’t available yet.</h2><p>'+esc(e.message)+'</p><a href="/">Return to Sendoff</a></div>'})}
+
+
+
+
+
+

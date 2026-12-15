@@ -1,0 +1,11 @@
+{
+  "name": "sendoff-site",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node verify.mjs && node wallet-test.mjs"
+  },
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1"
+  }
+}

@@ -1,0 +1,49 @@
+import {createServer} from 'node:http'
+import {readFileSync,existsSync,writeFileSync,renameSync} from 'node:fs'
+import handler from './api/page.mjs'
+const disk=process.argv[1]?.endsWith('local.mjs')?'preview.db':null
+const memory=new Map(disk&&existsSync(disk)?JSON.parse(readFileSync(disk,'utf8')):[])
+if(!process.env.SENDOFF_KEY)global.fetch=async(url,options)=>{
+ const params=new URL(url).searchParams
+ if((options.method||'GET')==='GET'&&params.get('slug')==='not.in.(owner,daniel)'){
+ const offset=Number(params.get('offset'))
+ return Response.json([...memory.values()].filter(r=>!['owner','daniel'].includes(r.slug)).slice(offset,offset+50).map(({slug,payload})=>({slug,...payload})))
+ }
+ const row=memory.get(params.get('slug')?.slice(3))
+ if(options.method==='GET')return Response.json(row?[row]:[])
+ const data=JSON.parse(options.body)
+ if(options.method==='POST'&&memory.has(data.slug))return Response.json([],{status:409})
+ if(options.method==='PATCH'&&row.revision+1!==data.revision)return Response.json([])
+ memory.set(data.slug,data)
+ if(disk){writeFileSync(disk+'.tmp',JSON.stringify([...memory]));renameSync(disk+'.tmp',disk)}
+ return Response.json([data])
+}
+const server=createServer(async(req,res)=>{
+ res.setHeader('Referrer-Policy','no-referrer')
+ res.setHeader('X-Robots-Tag','noindex, nofollow')
+ res.setHeader('Cache-Control','no-store')
+ if(!/^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host)){res.writeHead(403);return res.end()}
+ if(req.url==='/api/page'){
+ try{
+ let s='';req.setEncoding('utf8');for await(const chunk of req){s+=chunk;if(s.length>900000)throw Error()}
+ req.body=JSON.parse(s)
+ }catch{res.writeHead(400);return res.end()}
+ res.status=n=>{res.statusCode=n;return res}
+ res.json=o=>{
+ if(disk&&!process.env.SENDOFF_KEY&&o?.role==='Owner'&&Array.isArray(o.register)&&existsSync('private/settled.json')){
+ o.liveSnapshot=JSON.parse(readFileSync('private/settled.json','utf8'))
+ }
+ res.setHeader('Content-Type','application/json');res.end(JSON.stringify(o))}
+ return handler(req,res)
+ }
+ const type={'/tariff.mjs':'text/javascript','/app.js':'text/javascript','/style.css':'text/css','/lake.svg':'image/svg+xml','/shore.jpg':'image/jpeg','/daniel.jpg':'image/jpeg'}[req.url]
+ if(type&&!existsSync('public'+req.url)){res.writeHead(404);return res.end()}
+ res.setHeader('Content-Type',type||'text/html')
+ res.end(readFileSync('public'+(type?req.url:'/index.html')))
+})
+const port=Number(process.env.SENDOFF_PORT)||4195
+server.listen(port,'127.0.0.1',()=>console.log('http://127.0.0.1:'+port)).unref()
+
+
+if(process.argv[1]?.endsWith('local.mjs'))server.ref()
+

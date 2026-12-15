@@ -1,0 +1,15 @@
+.vercel
+.env*
+*.db
+node_modules
+*.log
+.vercel
+.env*
+supabase/.temp/
+*.db.tmp
+
+private/
+
+/public/analytics.mjs
+/*.png
+walkthrough.html
