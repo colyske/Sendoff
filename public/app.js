@@ -327,6 +327,23 @@ const available=()=>!p.open?'Off':p.effective&&Date.parse(p.effective+'+03:00')<
 function deadlineControl(){
  return '<article class=tint><small>Pledge deadline</small><h3>'+(p.effective?dateLabel(p.effective):'No deadline yet')+'</h3><p>'+(p.deadline?'Custom deadline. ': 'Automatically set one day before burial. ')+'Only new pledges close. People can still contribute or fulfil a pledge.</p>'+btn('deadline',p.effective?'Edit deadline':'Set deadline','line')+'</article>'
 }
+function keepsakeHtml(q){
+ const hidden=new Set(q.hidden||[])
+ const shown=k=>hidden.has(k)?'':q[k]
+ const field=(label,value)=>value?'<section><h2>'+label+'</h2><p>'+esc(value)+'</p></section>':''
+ const photo=shown('photo')
+ const portrait=typeof photo==='string'&&photo.startsWith('data:image/jpeg;base64,')&&/^[A-Za-z0-9+/=]+$/.test(photo.slice(23))?'<img alt="Memorial portrait" src="'+esc(photo)+'">':''
+ const tributes=hidden.has('tributes')?[]:(q.tributes||[]).filter(t=>['Featured','Approved'].includes(t.state))
+ const memories=tributes.length?'<section><h2>Tributes</h2>'+tributes.map(t=>'<article><h3>'+esc(t.author)+'</h3><p>'+esc(t.text)+'</p></article>').join('')+'</section>':''
+ return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(q.name)+' · Memorial keepsake</title><style>@page{margin:16mm}body{margin:2rem auto;padding:0 1rem;max-width:46rem;color:#242d28;background:#fff;font:16px/1.55 Georgia,serif}header{text-align:center}img{display:block;max-width:min(16rem,100%);max-height:19rem;margin:0 auto 1rem}p{white-space:pre-wrap;overflow-wrap:anywhere}h2,h3{break-after:avoid}article{break-inside:avoid}@media print{body{padding:0;margin:0;max-width:none;font-size:11pt}.screen{display:none}}</style><div class="screen"><button type="button" id="print">Print / Save as PDF</button><p>Choose Save as PDF in your browser’s print dialog.</p></div><header>'+portrait+'<p>In loving memory of</p><h1>'+esc(q.name)+'</h1><p>'+esc(shown('years'))+'</p></header>'+field('Life story',shown('story'))+field('Memorial service',shown('service'))+field('Burial',shown('burial'))+field('Funeral programme',shown('programme'))+memories+'</html>'
+}
+function openKeepsake(){
+ if(!['manager','chair'].includes(mode)||preview||p.archived)return
+ const w=window.open('','_blank')
+ if(!w){notice('Allow pop-ups to open your memorial keepsake.');return}
+ w.opener=null;w.document.open();w.document.write(keepsakeHtml(p));w.document.close()
+ w.document.querySelector('#print').addEventListener('click',()=>w.print())
+}
 function manage(){clearInterval(fundTimer);
  preview=false
 
@@ -338,7 +355,7 @@ function manage(){clearInterval(fundTimer);
  const tasks=[['Story','Name & life story',p.story],['Appearance','Portrait, theme & music',p.photo],['Programme','Funeral programme',p.service||p.programme],['Updates','Family updates',p.updates],['Tributes','Tribute visibility',!p.hidden.includes('tributes')]]
  const overview=`<section><div><article><h3>Memorial details</h3><p>Choose what visitors see. You can add more after publishing.</p>${tasks.map(([k,l,v])=>btn('edit:'+k,`<span>${v?'✓':'＋'}</span> ${l}<b>Edit →</b>`,'row')).join('')}</article>${eventsView(p,true)}</div>
  <div><article class=tint><small>${p.published?'Shared link':'Proposed address'}</small><h3>${p.published?link:slug+'.sendoff.site'}</h3><p>Anyone with the published link can view it. Search indexing is off.</p>${p.published?`<a target=_blank class="pill line" href="${link}">Open shared link ↗</a> ${btn('copy','Copy link')}`:btn('preview','Review draft →','line')}</article>
- <article><h3>Website Manager</h3><p>Sign in with <b>${esc(slug)}</b> and your password. Keep the password private.</p>${btn('exit','Sign out','line')}${p.published?btn('unpublish','Unpublish'):''}</article></div></section>`
+ <article><h3>Website Manager</h3><p>Sign in with <b>${esc(slug)}</b> and your password. Keep the password private.</p>${!p.archived?btn('keepsake','Print / Save memorial as PDF','line'):''}${btn('exit','Sign out','line')}${p.published?btn('unpublish','Unpublish'):''}</article></div></section>`
  const team=teamView()
  const fund=`<article><div class=spread><h3>Fundraising · ${available()}</h3>${btn('toggle',p.open?'Stop fundraising':'Enable fundraising','line')}</div><p>Closing fundraising keeps the memorial open.</p>${btn('editGoal','Add goal','solid')} ${p.goals.some(g=>g.medical)?'':btn('medicalGoal','＋ Medical bills','line')}</article>${songbook(p,true)}${releasePanel()}${deadlineControl()}${kitButtons()}<div class=cards>${paged('editGoals',p.goals,g=>goal(g,true),4)}</div>`
  const memories=reviews()
@@ -659,6 +676,7 @@ async function act(a){
  if(cmd==='medicalGoal'){editGoal('', ['Medical bills','',0,0,'Help the family settle outstanding hospital and treatment costs.']);$('#goal').insertAdjacentHTML('afterbegin','<input type=hidden name=medical value=yes><p class=fine>Only share the amount needed. Keep health details and records private.</p>');return}
  if(cmd==='kit')return editGoal('',kits[id])
  if(cmd==='close')return dialog.close()
+ if(cmd==='keepsake')return openKeepsake()
  if(cmd==='home')return account()
  if(cmd==='menu')return modal('Sendoff',`<a class=row href="${showcase}">Example memorial ↗</a><a class=row href="#how">How it works</a><a class=row href="#faq">FAQs</a>${committee}${start}`)
  if(cmd==='start')return setup()
