@@ -68,13 +68,12 @@ const sprig=svg('M3 21Q7 12 20 4M10 12Q4 10 7 4Q11 6 10 12M6 17Q2 17 2 11Q6 12 6
 const openBook=svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20')
 const userIcon=svg('M20 21V19Q20 14 12 14T4 19V21M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7')
 const features=[
- [svg('M8 3V7M16 3V7M3 10H21M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5M8 15L11 18L16 13',32),'Share the programme','Keep service times, directions and family updates together. Change them once and everyone sees the latest details.'],
- [svg('M8 17H12Q15 17 15 14H11L8 12H3V19L12 22L22 16Q21 14 19 15L14 17M12 11C-1 3 9 0 12 5C15 0 25 3 12 11Z',32),'Receive contributions','Set goals for transport, meals or flowers. Follow confirmed gifts and outstanding pledges as your community contributes.'],
- [svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M5 9L9 10M5 13L9 14M15 10L19 9M15 14L19 13',32),'Keep their memory alive','Friends and family can leave a tribute for free. When fundraising ends, the same link stays open as a memorial.']
+ [svg('M8 3V7M16 3V7M3 10H21M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5M8 15L11 18L16 13',32),'Create the page','Add their name, a photo and the funeral details. If you’re raising money, set a goal for costs like transport, meals or flowers.'],
+ [svg('M8 17H12Q15 17 15 14H11L8 12H3V19L12 22L22 16Q21 14 19 15L14 17M12 11C-1 3 9 0 12 5C15 0 25 3 12 11Z',32),'Share it on WhatsApp','Send one link to family, friends and your committee. Anyone with the link can find the latest details, leave a tribute or, if fundraising is open, pledge or give.'],
+ [svg('M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20M5 9L9 10M5 13L9 14M15 10L19 9M15 14L19 13',32),'Keep track of contributions','Your treasurer can see what’s been pledged and what’s been paid. When fundraising is over, you can close it and keep the page as a memorial.']
 ]
 const start=btn('start','Create a memorial'+arrow,'solid')
 const showcase=hosted?'https://jasper.sendoff.site/':'/m/jasper'
-const sample=`<a class="line pill" href="${showcase}">${openBook} View example</a>`
 const committee=btn('home',userIcon+' Manage','committee')
 function footer(q){
  const top=btn('top','↑ Back to top','rise')
@@ -86,19 +85,17 @@ function home(){
  tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="${showcase}">Example memorial</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
  $('.menu').setAttribute('aria-label','Menu')
  main.innerHTML=`<div class=land><div class=container>
- ${doves}<div class=lead><small>${sprig} For families in Kenya</small>
- <h1>One last journey.<br><em>All of us together.</em></h1>
- <p>Bring your harambee to WhatsApp. Raise funeral funds with M-Pesa, share the journey home and keep their stories in one place.</p>
- <div class=actions>${savedDraft().name?btn('start','Continue your draft →','solid'):start}${sample}</div>
- <div class=hint>${svg('M6 10H18V21H6ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',16)} Unlisted by default <i>·</i> Easy to share on WhatsApp</div></div>
- <a class=sample href="${showcase}"><img src="/daniel.jpg" alt=""><div><small>Demo · Memorial</small><strong>Jasper Otieno Ouma</strong>jasper.sendoff.site</div><span>↗</span></a>
- </div></div>
- <div class=journey><div class=container><div><small>Jasper’s harambee · Demo</small><h2>What would you <em>give in his memory?</em></h2><p>Choose a way to help and see how it works on Jasper’s page.</p></div><div class=ways>${[['song','♫','Bid on a song','Choose a favourite for the journey'],['meal','◌','Share a meal','Sponsor lunch after the service'],['nets','≈','Pass on his craft','Help an apprentice buy fishing nets']].map(([k,i,t,s])=>`<a href="${showcase}#${k}"><i>${i}</i><div><strong>${t}</strong><br>${s}</div><b>↗</b></a>`).join('')}</div></div></div>
- <div class="container steps" id=how><small>How it works</small><h2>One place for everyone <em>to come together.</em></h2><div class=three>${features.map(([s,t,d])=>`<div>${s}<h3>${t}</h3><p>${d}</p></div>`).join('')}</div>${start}<p class=fine>Pledges are open. Verified pages also accept M-Pesa.</p></div>
+ ${doves}<div class=lead><small>${sprig} For families and funeral committees</small>
+ <h1>One page for the funeral <em>and harambee</em></h1>
+ <p>With Sendoff, you can share funeral details, raise money through M-Pesa and collect photos and tributes for someone you’ve lost. Share one link in your WhatsApp group so everyone knows where to go.</p>
+ <div class=actions>${savedDraft().name?btn('start','Continue your draft →','solid'):start}<a class="line pill" href="#how">See how it works</a></div>
+ </div></div></div>
+ <div class="container steps" id=how><h2>How it works</h2><ol class=three>${features.map(([s,t,d])=>`<li>${s}<h3>${t}</h3><p>${d}</p></li>`).join('')}</ol>${start}<p class=fine>You can accept pledges straight away. M-Pesa is available once the treasurer’s details are verified.</p></div>
+ <div class=journey><div class=container><div><small>Fictional example</small><h2>See Jasper’s memorial</h2><p>See what friends and family see when they open a Sendoff link. You can try any of these options without making a payment.</p><a class="example-link" href="${showcase}">${openBook} Open the example memorial ${arrow}</a></div><div class=ways>${[['song','♫','Bid on a song','Choose a favourite for the journey'],['meal','◌','Share a meal','Sponsor lunch after the service'],['nets','≈','Pass on his craft','Help an apprentice buy fishing nets']].map(([k,i,t,s])=>`<a href="${showcase}#${k}"><i aria-hidden="true">${i}</i><div><strong>${t}</strong><br>${s}</div><b aria-hidden="true">↗</b></a>`).join('')}</div></div></div>
  <div class=questions id=faq><div class=container><h2>Questions families ask</h2>${[
  ['What do we need to get started?','Enter the name of the deceased and the committee treasurer’s full names and M-Pesa number. Review the draft and publish when the family agrees. You can add a photo, dates, a livestream or directions later.'],
  ['Who can see our page?','Anyone with the shared link can read it. We ask search engines to leave it out of search results. Keep the Website Manager password private.'],
- ['How does giving work?','Fundraising starts with a funeral fund. Gold shows public pledges. Green is reserved for confirmed payments. Contributors can hide their names. M-Pesa opens after treasurer verification.'],
+ ['How does giving work?','Friends and family can pledge or give through M-Pesa once the treasurer’s details are verified. A pledge is a promise to give. It only counts as paid once M-Pesa confirms the payment. Contributors can choose to hide their names.'],
  ['Can we keep the memorial after the funeral?','Yes. Stop fundraising and hide the programme when you are ready. The story, photographs and family-approved tributes stay at the same address.']
  ].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div>
  ${footer()}`

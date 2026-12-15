@@ -357,3 +357,23 @@ article.memory{border:1px solid #dfdfd4;background:#fffcf2;margin:0 0 12px;paddi
 .reviewTools button.line{padding:6px 12px;min-height:34px;font-size:13px}
 .tributes .paging,.reviews .paging{margin:12px 0}
 .tributes,.reviews{scroll-margin-top:88px}
+
+/* Homepage: introduce Sendoff before the example. */
+.land h1{font-size:clamp(45px,5.25vw,80px);max-width:690px}
+.land h1 em{display:block}
+.land .lead p{max-width:560px}
+.steps,.questions{scroll-margin-top:90px}
+.steps .three{padding:0;list-style:none;counter-reset:home-steps}
+.steps .three>li{counter-increment:home-steps;padding:8px 9%;border-left:1px solid var(--rule)}
+.steps .three>li:first-child{border:0}
+.steps .three h3::before{content:counter(home-steps) ". "}
+.example-link{display:inline-flex;gap:9px;align-items:center;color:#fffaf0;font-weight:600;text-decoration:underline;text-underline-offset:5px;margin:3px 0 24px}
+.example-link:hover{color:#ebcb8f}
+@media(max-width:760px){
+ .land>.container{min-height:0;padding:35px 0 150px}
+ .land h1{font-size:clamp(32px,8.5vw,59px);margin-left:auto;margin-right:auto}
+ .land .lead p{margin-left:auto;margin-right:auto}
+ .land img.doves{bottom:22px}
+ .steps .three>li{padding:18px 4%;border:none;border-top:1px solid var(--rule)}
+ .steps .three>li p{margin-bottom:0}
+}
