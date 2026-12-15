@@ -89,7 +89,9 @@ function home(){
  <h1>One page for the funeral <em>and harambee</em></h1>
  <p>With Sendoff, you can share funeral details, raise money through M-Pesa and collect photos and tributes for someone you’ve lost. Share one link in your WhatsApp group so everyone knows where to go.</p>
  <div class=actions>${savedDraft().name?btn('start','Continue your draft →','solid'):start}<a class="line pill" href="#how">See how it works</a></div>
- </div></div></div>
+ </div>
+ <a class=sample href="${showcase}"><img src="/daniel.jpg" alt=""><div><small>Sample memorial</small><strong>Jasper Otieno Ouma</strong>jasper.sendoff.site</div><span aria-hidden="true">↗</span></a>
+ </div></div>
  <div class="container steps" id=how><h2>How it works</h2><ol class=three>${features.map(([s,t,d])=>`<li>${s}<h3>${t}</h3><p>${d}</p></li>`).join('')}</ol>${start}</div>
  <div class=journey><div class=container><div><small>Fictional example</small><h2>See Jasper’s memorial</h2><p>See what friends and family see when they open a Sendoff link. You can try any of these options without making a payment.</p><a class="example-link" href="${showcase}">${openBook} Open the example memorial ${arrow}</a></div><div class=ways>${[['song','♫','Bid on a song','Choose a favourite for the journey'],['meal','◌','Share a meal','Sponsor lunch after the service'],['nets','≈','Pass on his craft','Help an apprentice buy fishing nets']].map(([k,i,t,s])=>`<a href="${showcase}#${k}"><i aria-hidden="true">${i}</i><div><strong>${t}</strong><br>${s}</div><b aria-hidden="true">↗</b></a>`).join('')}</div></div></div>
  <div class=questions id=faq><div class=container><h2>Questions families ask</h2>${[
