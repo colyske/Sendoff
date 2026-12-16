@@ -227,8 +227,10 @@ function give(id,e,pay=p.live){
 }
 const payFields=()=>input('phone','M-Pesa number','','tel','required maxlength=25 autocomplete=tel')+'<p>M-Pesa transactions powered by Aster Azure Ltd.</p><p class=fine>Check the amount in the M-Pesa prompt. M-Pesa charges may apply. Only enter your PIN on your phone.</p>'
 const pledgeKey=t=>'pledge:'+slug+':'+t
-async function track(ref,request){
- modal('M-Pesa payment','<p>Check your phone for the M-Pesa prompt. Only a verified payment will appear as received.</p>'+btn('check:'+ref,'Check payment','solid'))
+async function track(ref,request,form){
+ const title=dialog.querySelector('h2')?.textContent||'M-Pesa payment'
+ modal('M-Pesa payment','<p>Waiting for Safaricom. Check your phone for the M-Pesa prompt. Please don’t request another payment while we check.</p>'+btn('check:'+ref,'Check payment','solid'))
+ dialog.querySelector('[data-a^="check:"]').retryForm={form,title}
  for(let i=0;i<10;i++){
  await new Promise(resolve=>setTimeout(resolve,6000))
  if(!dialog.open||!dialog.querySelector('[data-a="check:'+ref+'"]'))return
@@ -236,8 +238,27 @@ async function track(ref,request){
  }
 }
 async function checkPayment(ref,request){
- const {payment}=await api('checkPayment',{ref,request})
- if(payment==='Pending'){notice('Awaiting provider confirmation');return false}
+ const button=dialog.querySelector('[data-a="check:'+ref+'"]')
+ if(!button||button.checking)return false
+ button.checking=true
+ let result
+ try{result=await api('checkPayment',{ref,request})}finally{button.checking=false}
+ if(!dialog.open||!button.isConnected)return true
+ const {payment,resultCode}=result
+ if(payment==='Pending'){dialog.querySelector('p').textContent='Still waiting for Safaricom. If no prompt arrives, check payment status here before trying again.';return false}
+ if(payment==='Failed'){
+ const timeout=resultCode==='1037'
+ const {form,title}=button.retryForm
+ const message=timeout?'Safaricom couldn’t reach your phone in time (1037). Check the number and your Safaricom signal. Wait a minute before trying again.':'Safaricom reported that the payment did not go through. Check your M-Pesa messages before trying again.'
+ modal(timeout?'M-Pesa prompt timed out':'Payment unsuccessful','<p>'+message+'</p>'+btn('close','Close','line')+'<button type=button class=solid id=reviewPayment>Review details</button>')
+ $('#reviewPayment').onclick=()=>{
+ delete form.dataset.request
+ for(const el of form.querySelectorAll('button:not([type=button])'))el.disabled=false
+ modal(title,'')
+ dialog.append(form)
+ }
+ return true
+ }
  dialog.close();await load()
  notice(payment==='Confirmed'?'Payment confirmed. Thank you.':payment==='Failed'?'Payment failed or cancelled':'Pending review. Do not pay again.')
  return true
@@ -856,7 +877,7 @@ async function submit(f){
  const result=await api(f.getAttribute('id'),b)
  if(result.fallback)return confirmPhone(f)
  if(result.ticket)localStorage[pledgeKey(result.ticket)]=result.token
- if(result.payment){localStorage['mpesa:'+slug+':'+result.reference]=b.request;return track(result.reference,b.request)}
+ if(result.payment){localStorage['mpesa:'+slug+':'+result.reference]=b.request;return track(result.reference,b.request,f)}
 
  pages.payments=0;dialog.close();await load()
  if(f.id==='give')modal('Pledge recorded','<p>'+cash(b.amount)+' pledged. No money has been collected.</p>'+btn('close','Done','solid'))

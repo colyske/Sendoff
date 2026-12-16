@@ -41,7 +41,7 @@ global.fetch=async(url,options)=>{
  assert.equal(u.host,'api.safaricom.co.ke')
  if(url.includes('oauth'))return Response.json({access_token:'fixture'})
  if(url.includes('hakikisha'))return lookup==='offline'?Response.json({},{status:503}):Response.json({responseCode:'0',fullName:lookup==='wrongPhone'?name:lookup,msisdn:lookup==='wrongPhone'?'254700000002':phone})
- if(url.includes('stkpushquery'))return Response.json({MerchantRequestID:'merchant',CheckoutRequestID:body.CheckoutRequestID,ResponseCode:'0',ResultCode:paid?0:4999})
+ if(url.includes('stkpushquery'))return Response.json({MerchantRequestID:'merchant',CheckoutRequestID:body.CheckoutRequestID,ResponseCode:'0',ResultCode:paid==='timeout'?1037:paid?0:4999})
  if(url.includes('stkpush/')){pushes++;stk=body;return Response.json({ResponseCode:'0',MerchantRequestID:'merchant',CheckoutRequestID:pushes===1?'checkout':'checkout'+pushes})}
  if(url.includes('paymentrequest')){sends++;b2c=body;return Response.json({ResponseCode:'0',ConversationID:'C1',OriginatorConversationID:'O1'})}
  throw Error('Unexpected request')
@@ -217,3 +217,10 @@ assert.equal(pushes,before+1)
 assert.equal(stk.Amount,100)
 assert.equal(row.payload.ledger.at(-1).goal,target.id)
 console.log('PASS medical checkout with stale form, explicit resubmission and exactly one simulated prompt')
+paid='timeout'
+const lookupRequest={ref:accepted.reference,request:medicalPayment.request}
+await call('providerCheck',{started:row.payload.ledger.at(-1).started},403)
+for(let i=0;i<2;i++)assert.deepEqual(await call('checkPayment',lookupRequest),{payment:'Failed',resultCode:'1037'})
+assert.equal(pushes,before+1)
+assert.equal(sends,1)
+console.log('PASS 1037 timeout reported on first and repeated check, no additional prompt or payout')
