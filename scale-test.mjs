@@ -110,3 +110,26 @@ for(let offset=0;offset<5002;offset+=250){
 }
 assert.equal(ids.size,5002)
 console.log('PASS 5,002 entries on one page, confirmed song bid, callback replay, pagination and complete export')
+const {lifetime}=await import('./api/page.mjs')
+const life=lifetime(row.payload)
+assert(!lifetime(row.payload,Date.parse(life.grace)-1).private)
+assert(lifetime(row.payload,Date.parse(life.grace)).private)
+row.payload.firstPublished=new Date(Date.now()-121*86400000).toISOString()
+await call('read',{},404)
+const renewal={phone:'0700000009',years:1,amount:500,end:lifetime(row.payload).end,request:randomUUID()}
+await call('preserve',renewal,403)
+await call('preserve',{...renewal,amount:1},409,undefined,true)
+const prior=sends
+await call('preserve',renewal,200,undefined,true)
+await call('preserve',renewal,409,undefined,true)
+const event={Body:{stkCallback:{CheckoutRequestID:'checkout'+pushes,ResultCode:0}}}
+await call('',event,200,stk.CallBackURL)
+const until=row.payload.preserveUntil
+assert(Date.parse(until)>Date.now()+364*86400000)
+await call('',event,200,stk.CallBackURL)
+assert.equal(row.payload.preserveUntil,until)
+assert.equal(row.payload.renewals.length,1)
+assert.equal(sends,prior)
+assert.equal((await call('read')).goals[0].raised,100)
+assert.equal(row.payload.ledger.length,5002)
+console.log('PASS private expiry, simulated extension, duplicate callback, no family credit or payout')

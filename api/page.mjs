@@ -212,6 +212,19 @@ async function ownerRequest(a,key,b){
  const staff=payload.staff??=[]
  const role=hash(key)===(process.env.SENDOFF_KEY?hosted:local)?'Owner':staff.find(m=>m.digest===hash(key))?.role
  check(role)
+ if(a==='setPlans'){
+ check(role==='Owner'&&revision===b.revision)
+ const plans={}
+ for(const year of Object.keys(defaultPlans)){
+ const price=b.plans?.[year]
+ check(Number.isSafeInteger(price)&&price>=1&&price<=250000,'Enter whole prices from KSh 1 to 250,000',400)
+ plans[year]=price
+ }
+ payload.plans=plans
+ ;(payload.priceHistory??=[]).push({plans,at:now()})
+ await db('owner',revision,payload)
+ return {plans,revision:revision+1}
+ }
  if(['updateRates','changeWallet'].includes(a)){check(role==='Owner');return changeControl(a,b)}
  if(a==='withdrawFees'){check(role==='Owner');return withdrawFees(b)}
  if(a==='refreshSettlement')return refreshSettlement(b,role)
@@ -249,6 +262,7 @@ async function ownerRequest(a,key,b){
  if(a!=='setFee')return {token}
  }
  const info={role,revision:a==='setFee'?revision+1:revision,...await platformPage(role,b)}
+ if(role==='Owner')info.plans=payload.plans||defaultPlans
  if(role!=='Admin'){const w=await walletSettings();info.bands=w.bands;info.version=w.version}
  if(role==='Admin')return info
  if(role==='Owner'&&process.env.SENDOFF_KEY){
@@ -337,16 +351,30 @@ async function mutate(slug,fn){
  }
  check(false,'Reconciliation pending',409)
 }
+const defaultPlans={1:500,3:1200,5:1750,10:3000}
+const paymentRows=p=>p.ledger.concat(p.renewals||[])
+function monthsAfter(ms,n){
+ const day=new Date(ms),date=day.getUTCDate()
+ day.setUTCMonth(day.getUTCMonth()+n,1)
+ day.setUTCDate(Math.min(date,new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1,0)).getUTCDate()))
+ return day.toISOString()
+}
+export function lifetime(p,time=Date.now()){
+ if(!p.firstPublished)return null
+ const end=p.preserveUntil||new Date(Date.parse(p.firstPublished)+90*86400000).toISOString()
+ const grace=Date.parse(end)+30*86400000
+ return {end,grace:new Date(grace).toISOString(),release:monthsAfter(grace,6),private:time>=grace,days:Math.ceil((Date.parse(end)-time)/86400000)}
+}
 async function startPayment(slug,p,revision,row,b){
- check(enabled(p),'M-Pesa is not enabled for this recipient',409)
+ if(!row.years) check(enabled(p),'M-Pesa is not enabled for this recipient',409)
  const phone=phoneNumber(b.phone)
  check(/^254[17]\d{8}$/.test(phone)&&row.amount<=250000,'Check phone and amount',400)
- check(p.ledger.filter(r=>r.started&&Date.now()-Date.parse(r.started)<60000).length<25,'Too many prompts. Please wait a minute.',429)
- check(!pending(row)&&!row.event&&row.recipient===p.recipient,'Already processing or recipient changed',409)
- check(!p.ledger.some(r=>r.phone===phone&&Date.now()-Date.parse(r.started)<60000),'Please wait a minute before requesting another prompt.',429)
- check(typeof b.request==='string'&&/^[a-f0-9-]{36}$/.test(b.request)&&!p.ledger.some(r=>r.request===b.request||r.attempts?.some(x=>x.request===b.request)),'Duplicate payment request',409)
- const bps=(await policy()).payload.bps
- check(b.bps===bps,'Fee changed. Refresh before paying.',409)
+ check(paymentRows(p).filter(r=>r.started&&Date.now()-Date.parse(r.started)<60000).length<25,'Too many prompts. Please wait a minute.',429)
+ check(!pending(row)&&!row.event&&(row.years||row.recipient===p.recipient),'Already processing or recipient changed',409)
+ check(!paymentRows(p).some(r=>r.phone===phone&&Date.now()-Date.parse(r.started)<60000),'Please wait a minute before requesting another prompt.',429)
+ check(typeof b.request==='string'&&/^[a-f0-9-]{36}$/.test(b.request)&&!paymentRows(p).some(r=>r.request===b.request||r.attempts?.some(x=>x.request===b.request)),'Duplicate payment request',409)
+ const bps=row.years?0:(await policy()).payload.bps
+ check(row.years||b.bps===bps||b.quote===hash(slug+':'+bps+':'+p.firstPublished),'Fee changed. Refresh before paying.',409)
  const access=await oauthToken(),token=nonce()
  if(row.payment==='Failed'){
  ;(row.attempts??=[]).push({checkout:row.checkout,started:row.started,request:row.request})
@@ -359,12 +387,12 @@ async function startPayment(slug,p,revision,row,b){
  answer=await stk(row,access,origin+'/api/page?kind=stk&slug='+slug+'&ref='+row.id+'&token='+token)
  check(String(answer.ResponseCode)==='0'&&validConversation(answer.CheckoutRequestID)&&validConversation(answer.MerchantRequestID))
  }catch{
- await mutate(slug,q=>{const r=q.ledger.find(r=>r.id===row.id);r.payment='Review';return true})
+ await mutate(slug,q=>{const r=paymentRows(q).find(r=>r.id===row.id);r.payment='Review';return true})
  check(false,'Prompt status unknown. Do not retry until reconciled.',409)
  }
  await mutate(slug,q=>{
- const r=q.ledger.find(r=>r.id===row.id)
- check(!q.ledger.some(x=>x.checkout===answer.CheckoutRequestID))
+ const r=paymentRows(q).find(r=>r.id===row.id)
+ check(!paymentRows(q).some(x=>x.checkout===answer.CheckoutRequestID))
  Object.assign(r,{checkout:answer.CheckoutRequestID,merchant:answer.MerchantRequestID,payment:'Pending'})
  return true
  })
@@ -453,7 +481,7 @@ async function recover(){
  const end=Date.now()+180000
  let scanned=0,errors=0
  for(let offset=0;Date.now()<end;offset+=25){
- const url='https://dwxupaacuirfilcvugao.supabase.co/rest/v1/memorials?select=slug&payload->automatic=not.is.null&order=slug&limit=25&offset='+offset
+ const url='https://dwxupaacuirfilcvugao.supabase.co/rest/v1/memorials?select=slug&or=(payload->automatic.not.is.null,payload->renewals.not.is.null)&order=slug&limit=25&offset='+offset
  const response=await fetch(url,{headers:{apikey:key,...(key.startsWith('ey')?{Authorization:'Bearer '+key}:{})},cache:'no-store'})
  check(response.ok,'Queue unavailable',503)
  const batch=await response.json()
@@ -461,6 +489,7 @@ async function recover(){
  if(Date.now()>=end)break
  try{
  const {payload:p}=await db(slug)
+ for(const r of p.renewals||[])if(r.payment==='Pending'&&r.checkout)await reconcile(slug,r,false)
  if(!authorized(p))continue
  scanned++
  for(const r of p.ledger.filter(x=>x.payment==='Pending'&&x.checkout)){
@@ -482,13 +511,18 @@ async function reconcile(slug,row,trigger=true){
  if(!event.verified&&!event.terminal)return {payment:'Pending'}
  let payment
  await mutate(slug,q=>{
- const r=q.ledger.find(x=>x.id===row.id)
+ const r=paymentRows(q).find(x=>x.id===row.id)
  check(r.checkout===row.checkout&&r.merchant===row.merchant&&r.amount===row.amount)
  payment=r.payment
  if(r.event||payment!=='Pending')return false
  if(event.verified){
- check(!q.ledger.some(x=>x.event===event.eventId))
+ check(!paymentRows(q).some(x=>x.event===event.eventId))
  Object.assign(r,{status:'Confirmed',payment:'Confirmed',event:event.eventId,confirmed:now()})
+ if(r.years){
+ q.preserveUntil=monthsAfter(Math.max(Date.parse(lifetime(q).end),Date.now()),12*r.years)
+ payment=r.payment
+ return true
+ }
  r.collectionCostMinor=0
  r.tariff='business-bouquet-zero-merchant-fee'
  applyFee(r,r.bps)
@@ -499,7 +533,7 @@ async function reconcile(slug,row,trigger=true){
  payment=r.payment
  return true
  })
- if(trigger&&payment==='Confirmed')await wake(slug)
+ if(trigger&&!row.years&&payment==='Confirmed')await wake(slug)
  return {payment}
 }
 async function enableTreasurer(p,b){
@@ -577,7 +611,7 @@ async function callback(query,body){
  const p=(await db(slug))?.payload
  check(p?.production)
  if(kind==='stk'){
- const row=p.ledger.find(x=>x.id===ref)
+ const row=paymentRows(p).find(x=>x.id===ref)
  check(row&&row.digest===hash(token)&&row.checkout&&row.checkout===body.Body?.stkCallback?.CheckoutRequestID)
  await reconcile(slug,row)
  }else{
@@ -602,13 +636,14 @@ export default async function handler(req,res){
  if(req.method==='GET'){
  check(process.env.CRON_SECRET?.length>=32&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET)
  const tariff=await monitorTariffs().catch(()=>['Check failed'])
- return res.json({...await recover(),tariff})
+ const retired=await financeDb('rpc/sendoff_retire',{}).catch(()=>null)
+ return res.json({...await recover(),tariff,retired})
  }
  check(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json'))
  if(req.query?.kind)return res.json(await callback(req.query,req.body))
  const {action:a,slug:requested,key,...b}=req.body
  if(a==='rates')return res.json({bands:(await walletSettings()).bands})
- if(['changeWallet','updateRates','owner','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs'].includes(a))return res.json(await ownerRequest(a,key,b))
+ if(['setPlans','changeWallet','updateRates','owner','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs'].includes(a))return res.json(await ownerRequest(a,key,b))
  const slug=['jasper','jasperotienoouma','danielotienoouma'].includes(requested)?'daniel':requested
  check(typeof slug==='string'&&isSubdomainSlug(slug),'Use 3–63 lowercase letters, digits or hyphens',400)
  if(a==='providerCheck'){check(isOwner(key)&&configured());await oauthToken();return res.json({authenticated:true})}
@@ -625,6 +660,7 @@ export default async function handler(req,res){
  const salt=id()
  const draft=page(str(b.name,90,true),null)
  draft.production=true
+ if(b.photo){check(/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/.test(str(b.photo,650000)));draft.photo=b.photo}
  draft.auth={salt,digest:await derive(b.password,salt)}
  const token=issue(draft)
  draft.story='We gather to remember a life that touched ours in so many ways. Please share a memory, a saying or a moment that still makes you smile. Our family will treasure each one.'
@@ -650,6 +686,16 @@ export default async function handler(req,res){
  const token=req.headers.cookie?.split(/; */).find(v=>v.startsWith(cookie+'='))?.slice(cookie.length+1)
  const manager=!!(p.production&&token&&p.session?.expires>Date.now()&&p.session.digest===hash(token))
  const legacy=!p.production&&p.chair&&p.chair===hash(key)
+ const life=lifetime(p)
+ if(a==='preserve'){
+ check(manager&&life)
+ const plans=(await policy()).payload.plans||defaultPlans
+ check(Number.isSafeInteger(b.years)&&Object.hasOwn(plans,b.years)&&plans[b.years]===b.amount&&b.end===life.end,'Refresh to see current prices and dates',409)
+ check(!(p.renewals||[]).some(pending),'A renewal is already being checked',409)
+ const row={id:id(),years:b.years,amount:b.amount,status:'Pending',at:now()}
+ ;(p.renewals??=[]).push(row)
+ return res.json(await startPayment(slug,p,revision,row,b))
+ }
  if(a==='login'||a==='treasurer'){
  check(p.auth&&(a==='login'||manager))
  const auth=p.auth
@@ -670,7 +716,7 @@ export default async function handler(req,res){
  return res.json(await dispatch(slug,p,revision,b))
  }
  if(a==='retryCheck'){
- const row=p.ledger.find(x=>x.id===b.ref&&x.payment)
+ const row=paymentRows(p).find(x=>x.id===b.ref&&x.payment)
  check(row);return res.json(await reconcile(slug,row))
  }
  check(p.recipient===b.recipient)
@@ -698,8 +744,8 @@ export default async function handler(req,res){
  check(row&&(manager||row.request===b.request))
  return res.json(await reconcile(slug,row))
  }
- const visible=p.published&&!p.hidden.includes('tributes')
- const giving=p.published&&p.open&&!!(p.recipient||slug==='daniel')
+ const visible=p.published&&!life?.private&&!p.hidden.includes('tributes')
+ const giving=p.published&&!life?.private&&p.open&&!!(p.recipient||slug==='daniel')
  if(slug==='daniel'){
  if(p.ledger.some(r=>!r.at&&!r.publicName))p.ledger=[...demo().ledger,...p.ledger.filter(r=>r.at)]
  p.photo='/daniel.jpg'
@@ -756,12 +802,12 @@ export default async function handler(req,res){
  const totals=p.goals.map(g=>({...g,raised:p.ledger.filter(r=>r.goal===g.id&&r.status==='Confirmed').reduce((s,r)=>s+r.amount,0)}))
  for(const g of totals)g.pledged=p.ledger.filter(r=>r.goal===g.id&&r.status==='Pledged').reduce((s,r)=>s+r.amount,0)
  if(a==='read'){
- check(p.published,'This memorial is unlisted or still a draft',404)
+ check(p.published&&!life?.private,'This memorial is private',404)
  const out={example,archived:!p.production&&!example,name:p.name,goals:giving?totals:[],tributes:visible?p.tributes.filter(t=>['Featured','Approved'].includes(t.state)):null}
  out.events=p.events||[]
  if(!p.hidden.includes('burial'))out.burialAt=p.burialAt
  out.live=!!(giving&&enabled(p))
- out.bps=(await policy()).payload.bps
+ if(!example)out.quote=hash(slug+':'+(await policy()).payload.bps+':'+p.firstPublished)
  out.theme=p.theme
  out.music=p.music
  out.songs=playlist()
@@ -782,8 +828,8 @@ export default async function handler(req,res){
  const role='Website Manager'
  if(a==='manage'){
  check(manager||legacy)
- const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,...view}=p
- return res.json({...view,bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
+ const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,renewals,...view}=p
+ return res.json({...view,life,plans:(await policy()).payload.plans||defaultPlans,receipts:renewals?.map(({amount,years,at,payment})=>({amount,years,at,payment})),bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
  }
  if(a==='releaseBalance'){
  check(manager&&authorized(p))
@@ -794,7 +840,7 @@ export default async function handler(req,res){
  const offset=Number.isSafeInteger(b.offset)&&b.offset>=0?b.offset:0
  const list=['Confirmed','Pledged'].includes(b.filter)?p.ledger.filter(r=>r.status===b.filter):p.ledger
  const batch=b.export?list.slice(offset,offset+250):list.slice(Math.max(0,list.length-offset-12),Math.max(0,list.length-offset))
- return res.json({automatic:authorized(p),transfers:(p.transfers||[]).map(safeTransfer),balance:balance(p),revision,ledgerCount:list.length,fees:p.ledger.reduce((s,r)=>s+(r.feeMinor||0),0),ledger:batch.map(({secret,digest,request,phone,attempts,...row})=>row),audit:p.audit,goals:totals,name:p.name})}
+ return res.json({bps:(await policy()).payload.bps,automatic:authorized(p),transfers:(p.transfers||[]).map(safeTransfer),balance:balance(p),revision,ledgerCount:list.length,fees:p.ledger.reduce((s,r)=>s+(r.feeMinor||0),0),ledger:batch.map(({secret,digest,request,phone,attempts,...row})=>row),audit:p.audit,goals:totals,name:p.name})}
 
  let result={}
  if(a==='tribute'){
@@ -866,6 +912,8 @@ export default async function handler(req,res){
  case 'toggle':check(p.open||p.goals.length&&(!p.published||p.recipient),'Approve a goal and recipient first',400);p.open=!p.open;break
  case 'publish':
  check(p.contact&&p.recipient,'Complete treasurer details under Recipient first',400)
+ check(!life?.private,'Renew the link before publishing',409)
+ p.firstPublished??=now()
  p.published=true;break
  case 'moderate':check(['Featured','Approved','Hidden'].includes(b.state));p.tributes.find(t=>t.id===b.id).state=b.state;break
  default:check(false)
