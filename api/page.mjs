@@ -385,7 +385,14 @@ async function startPayment(slug,p,revision,row,b){
  check(!paymentRows(p).some(r=>r.phone===phone&&Date.now()-Date.parse(r.started)<60000),'Please wait a minute before requesting another prompt.',429)
  check(typeof b.request==='string'&&/^[a-f0-9-]{36}$/.test(b.request)&&!paymentRows(p).some(r=>r.request===b.request||r.attempts?.some(x=>x.request===b.request)),'Duplicate payment request',409)
  const bps=row.years?0:(await policy()).payload.bps
- check(row.years||b.bps===bps||b.quote===hash(slug+':'+bps+':'+p.firstPublished),'Fee changed. Refresh before paying.',409)
+ if(!row.years){
+ const quote=hash(slug+':'+bps+':'+p.firstPublished)
+ if(b.quote!==undefined&&b.quote!==quote){
+ // No request has been saved or sent. A new submission still has to pass all checks.
+ throw {status:409,reviewQuote:quote,message:'Payment details updated. No prompt was sent. Refresh this page before paying.'}
+ }
+ check(b.quote===quote||b.bps===bps,'This payment form is out of date. No prompt was sent. Close this tab and reopen the memorial link to pay.',409)
+ }
  const access=await oauthToken(),token=nonce()
  if(row.payment==='Failed'){
  ;(row.attempts??=[]).push({checkout:row.checkout,started:row.started,request:row.request})
@@ -960,7 +967,7 @@ export default async function handler(req,res){
  await db(slug,revision,p)
  if(['milestone','treasurer'].includes(a)&&authorized(p))await wake(slug)
  res.json(result)
- }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Unable to process request'})}
+ }catch(e){res.status(e.status||500).json({error:e.status?e.message:'Unable to process request',...(e.reviewQuote?{reviewQuote:e.reviewQuote}:{})})}
 }
 
 

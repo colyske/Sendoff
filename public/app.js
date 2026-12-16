@@ -27,6 +27,10 @@ function notice(t){$('#notice').textContent=t;clearTimeout(timeout);timeout=setT
 async function api(action,data={}){
  const r=await fetch('/api/page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,...data,key,action})})
  const x=await r.json()
+ if(r.status===409&&x.reviewQuote&&['give','fulfil'].includes(action)){
+ p.quote=x.reviewQuote
+ throw Error('Payment details updated. No prompt was sent. Check the amount and phone number, then request the prompt again.')
+ }
  if(!r.ok)throw Error(x.error)
  return x
 }
@@ -845,7 +849,10 @@ async function submit(f){
  if(f.getAttribute('id')==='goal'){b.unit=number(b.unit);b.target=number(b.target);b.legacy=!!b.legacy;b.medical=b.medical==='yes'}
  if(f.getAttribute('id')==='give'){b.amount=number(b.amount);b.pay=!!b.phone;b.hide=!!b.hide}
  if(f.id==='fulfil')b.token=localStorage[pledgeKey(b.ticket)]
- if(b.pay||f.id==='fulfil'){b.request=f.dataset.request??=crypto.randomUUID();b.quote=p.quote}
+ if(b.pay||f.id==='fulfil'){
+ b.request=f.dataset.request??=crypto.randomUUID()
+ b.quote=p.quote||''
+ }
  const result=await api(f.getAttribute('id'),b)
  if(result.fallback)return confirmPhone(f)
  if(result.ticket)localStorage[pledgeKey(result.ticket)]=result.token
