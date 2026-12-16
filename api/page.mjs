@@ -50,11 +50,22 @@ function applyFee(row,bps){
  row.netMinor=row.amount*100-row.feeMinor
  }
 }
+const freeTerm=90*86400000
+function pledgeLimit(p){
+ // Nairobi wall time at the last selectable minute, independent of preservation.
+ const start=p.firstPublished?Date.parse(p.firstPublished):Date.now()
+ return new Date(start+freeTerm+3*3600000).toISOString().slice(0,16)
+}
+function pledgeDate(p,value){
+ const stamp=kenyaTime(value)
+ check(!stamp||stamp<=pledgeLimit(p),'Choose a deadline within 90 days of first publication.',400)
+ return stamp
+}
 function effective(p){
- if(p.deadline)return p.deadline
- if(!p.burialAt)return ''
- // Both values use the same Nairobi wall clock, so subtraction preserves the time.
- return new Date(Date.parse(p.burialAt+'Z')-86400000).toISOString().slice(0,16)
+ const limit=p.production?pledgeLimit(p):''
+ const fallback=p.burialAt?new Date(Date.parse(p.burialAt+'Z')-86400000).toISOString().slice(0,16):''
+ const date=p.deadline||fallback||(p.firstPublished?limit:'')
+ return limit&&date>limit?limit:date
 }
 function grant(members,b,allowed){
  check(allowed.includes(b.role)&&members.length<50)
@@ -361,7 +372,7 @@ function monthsAfter(ms,n){
 }
 export function lifetime(p,time=Date.now()){
  if(!p.firstPublished)return null
- const end=p.preserveUntil||new Date(Date.parse(p.firstPublished)+90*86400000).toISOString()
+ const end=p.preserveUntil||new Date(Date.parse(p.firstPublished)+freeTerm).toISOString()
  const cutoff=Date.parse(end)
  return {end,private:time>=cutoff,days:Math.ceil((cutoff-time)/86400000)}
 }
@@ -692,7 +703,7 @@ export default async function handler(req,res){
  draft.story='We gather to remember a life that touched ours in so many ways. Please share a memory, a saying or a moment that still makes you smile. Our family will treasure each one.'
  draft.location=str(b.location||'',100)
  draft.burialAt=kenyaTime(b.burialAt)
- draft.deadline=kenyaTime(b.deadline)
+ draft.deadline=pledgeDate(draft,b.deadline)
  draft.years=str(b.years||'',80)
  assignTreasurer(draft,b)
  draft.milestone=milestone(b.milestone??5000)
@@ -856,7 +867,7 @@ export default async function handler(req,res){
  if(a==='manage'){
  check(manager||legacy)
  const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,renewals,...view}=p
- return res.json({...view,life,plans:(await policy()).payload.plans||defaultPlans,receipts:renewals?.map(({amount,years,at,payment})=>({amount,years,at,payment})),bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
+ return res.json({...view,life,pledgeLimit:pledgeLimit(p),plans:(await policy()).payload.plans||defaultPlans,receipts:renewals?.map(({amount,years,at,payment})=>({amount,years,at,payment})),bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
  }
  if(a==='releaseBalance'){
  check(manager&&authorized(p))
@@ -913,7 +924,7 @@ export default async function handler(req,res){
  p.hidden=b.hidden.filter(k=>typeof k==='string'&&k.length<20).slice(0,15)
  break
  case 'milestone':p.milestone=milestone(b.milestone);break
- case 'deadline':p.deadline=kenyaTime(b.deadline);break
+ case 'deadline':p.deadline=pledgeDate(p,b.deadline);break
  case 'treasurer':
  check((!balance(p)||(!p.approved&&p.contact?.number==='+'+phoneNumber(b.phone)&&p.contact?.name===b.treasurerName))&&!p.ledger.some(pending)&&!p.transfers?.some(t=>t.status!=='Paid'),'Reconcile outstanding funds before changing treasurer',409)
  assignTreasurer(p,b);delete p.approved;delete p.verification;delete p.automatic
