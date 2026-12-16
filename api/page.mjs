@@ -362,8 +362,8 @@ function monthsAfter(ms,n){
 export function lifetime(p,time=Date.now()){
  if(!p.firstPublished)return null
  const end=p.preserveUntil||new Date(Date.parse(p.firstPublished)+90*86400000).toISOString()
- const grace=Date.parse(end)+30*86400000
- return {end,grace:new Date(grace).toISOString(),release:monthsAfter(grace,6),private:time>=grace,days:Math.ceil((Date.parse(end)-time)/86400000)}
+ const cutoff=Date.parse(end)
+ return {end,private:time>=cutoff,days:Math.ceil((cutoff-time)/86400000)}
 }
 async function startPayment(slug,p,revision,row,b){
  if(!row.years) check(enabled(p),'M-Pesa is not enabled for this recipient',409)
@@ -689,6 +689,7 @@ export default async function handler(req,res){
  const life=lifetime(p)
  if(a==='preserve'){
  check(manager&&life)
+ check(!life.private,'This memorial has retired',409)
  const plans=(await policy()).payload.plans||defaultPlans
  check(Number.isSafeInteger(b.years)&&Object.hasOwn(plans,b.years)&&plans[b.years]===b.amount&&b.end===life.end,'Refresh to see current prices and dates',409)
  check(!(p.renewals||[]).some(pending),'A renewal is already being checked',409)
@@ -912,7 +913,7 @@ export default async function handler(req,res){
  case 'toggle':check(p.open||p.goals.length&&(!p.published||p.recipient),'Approve a goal and recipient first',400);p.open=!p.open;break
  case 'publish':
  check(p.contact&&p.recipient,'Complete treasurer details under Recipient first',400)
- check(!life?.private,'Renew the link before publishing',409)
+ check(!life?.private,'This memorial has retired',409)
  p.firstPublished??=now()
  p.published=true;break
  case 'moderate':check(['Featured','Approved','Hidden'].includes(b.state));p.tributes.find(t=>t.id===b.id).state=b.state;break
