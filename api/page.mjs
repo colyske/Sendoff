@@ -339,7 +339,7 @@ const phoneNumber=x=>str(x,25,true).replace(/[\s()-]/g,'').replace(/^(\+254|0)/,
 const pending=r=>['Sending','Pending','Review'].includes(r.payment)
 function balance(p){
  const earned=p.ledger.reduce((n,r)=>n+(r.event&&r.status==='Confirmed'&&r.recipient===p.recipient?r.netMinor:0),0)
- const held=(p.transfers||[]).reduce((n,t)=>n+(t.recipient===p.recipient?t.amount_minor+(t.costMinor||0):0),0)
+ const held=(p.transfers||[]).reduce((n,t)=>n+(t.recipient===p.recipient?t.amount_minor+(t.costMinor||0)-(t.topUpMinor||0):0),0)
  return earned-held
 }
 const safeTransfer=({digest,...t})=>t
@@ -409,14 +409,33 @@ function milestone(n){
  check(Number.isInteger(n)&&n>=10&&n<=250000,'Choose a milestone from KSh 10 to 250,000',400)
  return n
 }
+// Only round the final disbursement. At a tariff boundary or provider cap,
+ // send the largest affordable amount first and drain the rest after confirmation.
+export function payoutPlan(minor,bands,final){
+ if(!Number.isSafeInteger(minor)||minor<=0)return {amount:0,topUpMinor:0}
+ const limit=final?Math.ceil(minor/100)*100:minor
+ const amount=maxTransfer(limit,final?1:10,bands)
+ const topUpMinor=amount?Math.max(0,(amount+b2cFee(amount,bands))*100-minor):0
+ check(topUpMinor<100&&(final||!topUpMinor))
+ return {amount,topUpMinor}
+}
+export function finalPayout(p){
+ if(!lifetime(p)?.private||paymentRows(p).some(pending))return false
+ // Contributions are whole KSh. Below the KSh 1 gross minimum there
+ // is no money to transfer or post as income. Pledges never count.
+ const gross=p.ledger.reduce((sum,r)=>r.status==='Confirmed'&&r.event?sum+r.amount:sum,0)
+ return Number.isSafeInteger(gross)&&gross>=1
+}
 async function wake(slug){
  for(let attempt=0;attempt<2;attempt++){
  try{
  const {payload:p,revision}=await db(slug)
- if(!authorized(p)||balance(p)<100*(p.milestone||10)||p.transfers?.some(t=>t.status!=='Paid'))return
- const settings=await walletSettings(),amount=maxTransfer(balance(p),10,settings.bands)
+ if(!authorized(p)||p.transfers?.some(t=>t.status!=='Paid'))return
+ const minor=balance(p),final=finalPayout(p)
+ if(minor<=0||(!final&&minor<100*(p.milestone||10)))return
+ const settings=await walletSettings(),{amount}=payoutPlan(minor,settings.bands,final)
  if(amount<1)return
- await dispatch(slug,p,revision,{amount,recipient:p.recipient},true,settings)
+ await dispatch(slug,p,revision,{amount,recipient:p.recipient},true,settings,final)
  return
  }catch(error){
  // Re-read after a race or pre-dispatch failure. A persisted claim blocks
@@ -563,9 +582,16 @@ async function verifyRecipient(p,b){
  check(match.verified&&match.nameMatches,'The registered name doesn’t match. Check the name and number.',409)
  return 'provider'
 }
-async function dispatch(slug,p,revision,b,automatic=false,settings){
+async function dispatch(slug,p,revision,b,automatic=false,settings,final=false){
  const {bands,version}=settings||await walletSettings()
- const amount=maxTransfer(balance(p),10,bands)
+ if(final)check(automatic&&finalPayout(p))
+ const {amount,topUpMinor}=payoutPlan(balance(p),bands,final)
+ if(topUpMinor){
+ // Even across multiple settlements, rounding cannot consume other families' funds.
+ const fees=p.ledger.reduce((s,r)=>r.status==='Confirmed'&&r.event?s+r.feeMinor:s,0)
+ const spent=(p.transfers||[]).reduce((s,t)=>s+(t.topUpMinor||0),0)
+ check(Number.isSafeInteger(fees)&&spent+topUpMinor<=fees,'Check previous payout and charge totals',409)
+ }
  check(enabled(p)&&b.recipient===p.recipient&&amount>0&&amount===b.amount,'Check recipient and available amount',409)
  check(!(p.transfers||[]).some(t=>t.status!=='Paid'),'Reconcile the last transfer first',409)
  let verification
@@ -589,7 +615,7 @@ async function dispatch(slug,p,revision,b,automatic=false,settings){
  if(verification==='fallback')return {fallback:true}
  }
  const env={...process.env,SENDOFF_ORIGIN:origin},token=nonce()
- const t={bands,version,costMinor:100*b2cFee(amount,bands),automatic,verification,id:id(),slug,recipient:p.recipient,msisdn:p.contact.number.slice(1),amount_minor:amount*100,
+ const t={final,topUpMinor,bands,version,costMinor:100*b2cFee(amount,bands),automatic,verification,id:id(),slug,recipient:p.recipient,msisdn:p.contact.number.slice(1),amount_minor:amount*100,
  shortcode:env.DARAJA_SHORTCODE,command_id:'BusinessPayment',at:now(),status:'Sending',digest:hash(token)}
  const request=paymentRequest(t,token,env.DARAJA_B2C_SECURITY_CREDENTIAL,env)
  const access=await oauthToken()

@@ -122,7 +122,7 @@ function milestoneFields(n){
  ${amount('milestone','Send when we have (KSh)',n)}
  <div class=actions>${[10,1000,5000,10000].map(x=>btn('pickMilestone:'+x,x===10?'KSh 10 · ASAP':cash(x),'line')).join('')}</div>
  <div class=estimate aria-live=polite>${milestoneEstimate(n)}</div>
- <p class=fine>Choose KSh 10 for quick access, or KSh 5,000 if you can wait. You can ask for the money earlier.</p></fieldset>`
+ <p class=fine>Choose KSh 10 for quick access, or KSh 5,000 if you can wait. You can ask for the money earlier. When the link expires, we automatically send the remaining balance, rounded up to the next whole shilling. Sendoff covers the rounding.</p></fieldset>`
 }
 function releasePanel(){
  const amount=maxTransfer(p.availableMinor)
@@ -248,7 +248,7 @@ function settlement(x){
 }
 function transferList(x){
  const list=[...(x.transfers||[])].reverse()
- return list.length?paged('transfers',list,t=>`<details class=compact><summary><span>${t.automatic?'Automatic':'Manual'}</span><small>${esc(t.status)}</small><b>${kes(t.amount_minor)}</b></summary><div>${t.at?dateLabel(t.at)+' · ':''}M-Pesa fee ${kes(t.costMinor)} · ${esc(t.verification)}<br>${esc(t.receipt||t.conversation_id||t.id)}</div></details>`,12):''
+ return list.length?paged('transfers',list,t=>`<details class=compact><summary><span>${t.final?'Final payout':t.automatic?'Automatic':'Manual'}</span><small>${esc(t.status)}</small><b>${kes(t.amount_minor)}</b></summary><div>${t.at?dateLabel(t.at)+' · ':''}M-Pesa fee ${kes(t.costMinor)}${t.topUpMinor?' · Sendoff added '+kes(t.topUpMinor):''} · ${esc(t.verification)}<br>${esc(t.receipt||t.conversation_id||t.id)}</div></details>`,12):''
 }
 document.onchange=e=>{
  const f=e.target.form
@@ -489,7 +489,7 @@ function wallet(m,records,total){
  else control+=form('quoteWithdrawal',input('amount','Amount to receive (KSh)',max,'number','min=1 step=1 required max='+max)+'<p class=fine>The M-Pesa charge comes from the available fee balance.</p>','Review withdrawal')
  }
  return `<article class=tint><small>Available to withdraw</small><h2>${kes(available)}</h2>${control}</article>
- ${numbers([['Fees earned',kes(m.fees)],['Withdrawn',kes(m.withdrawn)],['Transfer costs',kes(m.withdrawalCost)],['On hold',kes(m.reserved-m.withdrawn-(m.withdrawalCost||0))]])}
+ ${numbers([['Fees earned',kes(m.fees)],['Withdrawn',kes(m.withdrawn)],['Transfer costs',kes(m.withdrawalCost)],['Final payout rounding',kes(m.rounding||0)],['On hold',kes(m.reserved-(m.rounding||0)-m.withdrawn-(m.withdrawalCost||0))]])}
  <article><h3>Withdrawal history</h3>${records.map(x=>`<details class=compact><summary><span>${shortDate(x.completed||x.at)}</span><small>${esc(x.status)}</small><b>${kes(x.amount_minor)}</b></summary><div>${dateLabel(x.completed||x.at)} · Cost ${kes(x.cost)}<br>${esc(x.receipt||x.conversation_id||x.id)}</div></details>`).join('')||'No withdrawals yet.'}${pager(total)}</article>`
 }
 function ownerView(){

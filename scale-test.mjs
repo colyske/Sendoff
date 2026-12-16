@@ -144,3 +144,42 @@ assert.equal(sends,prior)
 assert.equal((await call('read')).goals[0].raised,100)
 assert.equal(row.payload.ledger.length,5002)
 console.log('PASS private expiry, simulated extension, duplicate callback, no family credit or payout')
+
+// The scheduler and Daraja are both mocked. No external transfers.
+const {payoutPlan,finalPayout}=await import('./api/page.mjs')
+const expired={firstPublished:'2020-01-01',ledger:[{status:'Pledged',amount:5000}]}
+assert.equal(finalPayout(expired),false)
+expired.ledger.push({status:'Confirmed',amount:1,event:'verified'})
+assert.equal(finalPayout(expired),true)
+assert.equal(finalPayout({...expired,renewals:[{payment:'Pending'}]}),false)
+const {standard}=await import('./public/tariff.mjs')
+for(const [minor,amount,topUpMinor] of [[0,0,0],[1,1,99],[38,1,62],[9800,98,0],[10001,100,0],[10501,101,99],[500000,4991,0],[25001301,250000,0]]){
+ assert.deepEqual(payoutPlan(minor,standard,true),{amount,topUpMinor})
+}
+assert.equal(payoutPlan(38,standard,false).amount,0)
+process.env.CRON_SECRET=randomUUID()
+const mock=global.fetch
+global.fetch=(url,opt)=>String(url).includes('/rpc/sendoff_retire')?Response.json(0):mock(url,opt)
+async function daily(){
+ let status=200
+ await handler({method:'GET',headers:{authorization:'Bearer '+process.env.CRON_SECRET}},{setHeader(){},status(n){status=n;return this},json(){}})
+ assert.equal(status,200)
+}
+await daily()
+assert.equal(sends,0)
+row.payload.preserveUntil=new Date(Date.now()-1000).toISOString()
+const donation=row.payload.ledger.find(r=>r.status==='Confirmed')
+Object.assign(donation,{amount:1,feeMinor:2,netMinor:98})
+await daily()
+assert.equal(sends,1)
+assert.equal(b2c.Amount,1)
+assert.equal(row.payload.transfers[0].topUpMinor,2)
+await daily()
+assert.equal(sends,1)
+const receipt={Result:{ResultCode:0,ConversationID:'C1',OriginatorConversationID:'O1',TransactionID:'EXAMPLE123',ResultParameters:{ResultParameter:[{Key:'TransactionAmount',Value:1}]}}}
+for(let repeat=0;repeat<2;repeat++)await call('',receipt,200,b2c.ResultURL)
+await daily()
+assert.equal(sends,1)
+assert.equal((await call('ledger',{},200,undefined,true)).balance,0)
+assert.equal(row.payload.transfers[0].status,'Paid')
+console.log('PASS expired below-milestone payout, rounding, fee bands, callback replay and zero remaining balance')
