@@ -62,6 +62,7 @@ lookup='Another Person'
 await call('create',fallback,409)
 lookup='offline'
 await call('create',fallback)
+assert.equal(row.payload.milestone,5000)
 assert.equal(row.payload.verification,'self_confirmed')
 assert.equal(row.payload.automatic.recipient,row.payload.recipient)
 lookup=name

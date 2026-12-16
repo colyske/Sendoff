@@ -669,7 +669,7 @@ export default async function handler(req,res){
  draft.deadline=kenyaTime(b.deadline)
  draft.years=str(b.years||'',80)
  assignTreasurer(draft,b)
- draft.milestone=milestone(b.milestone??10)
+ draft.milestone=milestone(b.milestone??5000)
  draft.open=true
  draft.goals.push({id:id(),name:'Funeral expenses',target:money(b.target||250000)})
  if(b.medicalTarget!=null)draft.goals.push(medicalGoal(b.medicalTarget))
