@@ -541,7 +541,7 @@ async function recover(){
  return {scanned,errors}
 }
 async function reconcile(slug,row,trigger=true){
- if(row.payment!=='Pending')return {payment:row.payment}
+ if(row.payment!=='Pending')return {payment:row.payment,resultCode:row.resultCode}
  const result=await stk(row,await oauthToken())
  const event=verifyProviderPayment(row.checkout,row.id,row.amount*100,'KES',
  {environment:'production',merchantRequestId:row.merchant},()=>({ok:true,result}))
@@ -565,13 +565,14 @@ async function reconcile(slug,row,trigger=true){
  applyFee(r,r.bps)
  }else{
  r.payment='Failed'
+ r.resultCode=event.resultCode
  if(r.status!=='Pledged')r.status='Failed'
  }
  payment=r.payment
  return true
  })
  if(trigger&&!row.years&&payment==='Confirmed')await wake(slug)
- return {payment}
+ return {payment,resultCode:payment==='Failed'?event.resultCode:undefined}
 }
 async function enableTreasurer(p,b){
  if(!configured()){check(!process.env.SENDOFF_KEY,'M-Pesa is temporarily unavailable. Try again later.',503);return true}
@@ -690,7 +691,17 @@ export default async function handler(req,res){
  if(['setPlans','changeWallet','updateRates','owner','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs'].includes(a))return res.json(await ownerRequest(a,key,b))
  const slug=['jasper','jasperotienoouma','danielotienoouma'].includes(requested)?'daniel':requested
  check(typeof slug==='string'&&isSubdomainSlug(slug),'Use 3–63 lowercase letters, digits or hyphens',400)
- if(a==='providerCheck'){check(isOwner(key)&&configured());await oauthToken();return res.json({authenticated:true})}
+ if(a==='providerCheck'){
+ check(isOwner(key)&&configured())
+ if(!b.started){await oauthToken();return res.json({authenticated:true})}
+ // Read-only lookup for a failed checkout. Never retry a collection or dispatch a payout.
+ const record=await db(slug)
+ const r=record?.payload?.ledger?.find(x=>x.started===b.started&&x.payment==='Failed'&&x.checkout)
+ check(r,'No failed checkout found',404)
+ const result=await stk({checkout:r.checkout},await oauthToken())
+ check(result.CheckoutRequestID===r.checkout&&result.MerchantRequestID===r.merchant,'Unmatched checkout',409)
+ return res.json({code:result.ResultCode,description:String(result.ResultDesc||'').replace(/\d{6,}/g,'[redacted]').slice(0,140)})
+ }
  const cookie='manager_'+slug
  const setSession=value=>res.setHeader('Set-Cookie',cookie+'='+value+'; HttpOnly; Path=/; SameSite=Strict; Max-Age='+(value?43200:0)+(/^(localhost|127\.0\.0\.1):/.test(req.headers.host)?'':'; Secure'))
  function issue(p){
