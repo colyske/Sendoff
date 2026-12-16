@@ -389,3 +389,4 @@ article.memory{border:1px solid #dfdfd4;background:#fffcf2;margin:0 0 12px;paddi
 }
 .showcase button.createFloat{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));right:4vw;z-index:8;background:linear-gradient(120deg,#ffd78d,#f3b968);border:2px solid #fff8e4;color:#143d39;font-weight:800;box-shadow:0 6px 24px #082e4160;padding:14px 22px;border-radius:32px}
 @media(max-width:600px){.showcase button.createFloat{bottom:calc(78px + env(safe-area-inset-bottom));padding:11px 16px;font-size:14px}}
+.journalInvite{text-align:center;padding:56px 6%;background:#f8f0e1;color:#17493b}.journalInvite p{max-width:48ch;margin:16px auto 26px}

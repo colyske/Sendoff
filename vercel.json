@@ -1,15 +1,20 @@
 {
   "outputDirectory": "public",
   "buildCommand": "npm run build",
-  "crons": [{"path":"/api/page","schedule":"0 2 * * *"}],
+  "crons": [{"path":"/api/page","schedule":"0 2 * * *"},{"path":"/api/publish","schedule":"0 3 * * *"}],
   "headers": [
     {
-      "source": "/(.*)",
+      "source": "/((?!blog(?:/|$|-feed.xml$|-sitemap.xml$)|sitemap.xml$|robots.txt$).*)",
       "headers": [
         {
           "key": "X-Robots-Tag",
           "value": "noindex, nofollow"
-        },
+        }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
         {
           "key": "Referrer-Policy",
           "value": "no-referrer"
@@ -22,6 +27,11 @@
     }
   ],
   "rewrites": [
+    {"source":"/blog","destination":"/api/journal"},
+    {"source":"/blog/:slug","destination":"/api/journal?slug=:slug"},
+    {"source":"/blog-feed.xml","destination":"/api/journal?format=rss"},
+    {"source":"/blog-sitemap.xml","destination":"/api/journal?format=sitemap"},
+    {"source":"/sitemap.xml","destination":"/api/journal?format=sitemap"},
     {"source":"/terms","destination":"/terms.html"},
     {"source":"/privacy","destination":"/privacy.html"},
     {

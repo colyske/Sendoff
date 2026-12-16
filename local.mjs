@@ -1,6 +1,8 @@
 import {createServer} from 'node:http'
 import {readFileSync,existsSync,writeFileSync,renameSync} from 'node:fs'
 import handler from './api/page.mjs'
+import {render} from './journal/render.mjs'
+import {xml} from './journal/core.mjs'
 const disk=process.argv[1]?.endsWith('local.mjs')?'preview.db':null
 const memory=new Map(disk&&existsSync(disk)?JSON.parse(readFileSync(disk,'utf8')):[])
 if(!process.env.SENDOFF_KEY)global.fetch=async(url,options)=>{
@@ -23,6 +25,19 @@ const server=createServer(async(req,res)=>{
  res.setHeader('X-Robots-Tag','noindex, nofollow')
  res.setHeader('Cache-Control','no-store')
  if(!/^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host)){res.writeHead(403);return res.end()}
+ const url=new URL(req.url,'http://localhost')
+ if(['/journal.css','/sunset.jpg','/sendoff-logo.webp','/robots.txt'].includes(url.pathname)){
+ res.setHeader('Content-Type',{'/journal.css':'text/css','/sunset.jpg':'image/jpeg','/sendoff-logo.webp':'image/webp','/robots.txt':'text/plain'}[url.pathname])
+ return res.end(readFileSync('public'+url.pathname))
+ }
+ if(/^\/(blog(\/[^/]+)?|blog-feed\.xml|blog-sitemap\.xml|sitemap\.xml)$/.test(url.pathname)){
+ const list=JSON.parse(readFileSync('journal/articles.json')).filter(a=>!a.day).map(a=>({...a,published:new Date().toISOString()}))
+ const feed=url.pathname.endsWith('.xml')
+ const body=feed?xml(list,url.pathname==='/blog-feed.xml'):render(list,{...Object.fromEntries(url.searchParams),slug:url.pathname.split('/')[2]})
+ res.setHeader('Content-Type',(feed?'application/xml':'text/html')+'; charset=utf-8')
+ if(!body)res.statusCode=404
+ return res.end(body||'Guide unavailable')
+ }
  if(req.url==='/api/page'){
  try{
  let s='';req.setEncoding('utf8');for await(const chunk of req){s+=chunk;if(s.length>900000)throw Error()}

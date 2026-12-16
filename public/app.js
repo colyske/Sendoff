@@ -86,7 +86,7 @@ function footer(q){
 }
 function home(){
  document.title='Sendoff · Family memorials in Kenya'
- tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="${showcase}">Example memorial</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
+ tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="${showcase}">Example memorial</a><a href="/blog">Blog</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
  $('.menu').setAttribute('aria-label','Menu')
  main.innerHTML=`<div class=land><div class=container>
  ${doves}<div class=lead><small>${sprig} For families and funeral committees</small>
@@ -98,6 +98,7 @@ function home(){
  </div></div>
  <div class="container steps" id=how><h2>How it works</h2><ol class=three>${features.map(([s,t,d])=>`<li>${s}<h3>${t}</h3><p>${d}</p></li>`).join('')}</ol>${start}</div>
  <div class=journey><div class=container><div><small>Fictional example</small><h2>See Jasper’s memorial</h2><p>See what friends and family see when they open a Sendoff link. You can try any of these options without making a payment.</p><a class="example-link" href="${showcase}">${openBook} Open the example memorial ${arrow}</a></div><div class=ways>${[['song','♫','Bid on a song','Choose a favourite for the journey'],['meal','◌','Share a meal','Sponsor lunch after the service'],['nets','≈','Pass on his craft','Help an apprentice buy fishing nets']].map(([k,i,t,s])=>`<a href="${showcase}#${k}"><i aria-hidden="true">${i}</i><div><strong>${t}</strong><br>${s}</div><b aria-hidden="true">↗</b></a>`).join('')}</div></div></div>
+ <section class=journalInvite><small>The Sendoff Journal</small><h2>A little help with the next step</h2><p>From the first committee meeting to the journey home, find practical guides for your family.</p><a class="pill line" href="/blog">Read the blog ${arrow}</a></section>
  <div class=questions id=faq><div class=container><h2>Questions families ask</h2>${[
  ['What do we need to get started?','Enter the name of the deceased and the committee treasurer’s full names and M-Pesa number. Review the draft and publish when the family agrees. You can add a photo, dates, a livestream or directions later.'],
  ['Who can see our page?','Anyone with the shared link can read it. We ask search engines to leave it out of search results. Keep the Website Manager password private.'],
@@ -743,7 +744,7 @@ async function act(a){
  if(cmd==='close')return dialog.close()
  if(cmd==='keepsake')return openKeepsake()
  if(cmd==='home')return account()
- if(cmd==='menu')return modal('Sendoff',`<a class=row href="${showcase}">Example memorial ↗</a><a class=row href="#how">How it works</a><a class=row href="#faq">FAQs</a>${committee}${start}`)
+ if(cmd==='menu')return modal('Sendoff',`<a class=row href="${showcase}">Example memorial ↗</a><a class=row href="#how">How it works</a><a class=row href="/blog">Blog</a><a class=row href="#faq">FAQs</a>${committee}${start}`)
  if(cmd==='start')return setup()
  if(cmd==='music')return music()
  if(cmd==='share')return modal('Share memorial',shareBody())

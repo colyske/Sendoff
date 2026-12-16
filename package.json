@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "test": "node verify.mjs && node wallet-test.mjs && node scale-test.mjs"
+    "test": "node verify.mjs && node wallet-test.mjs && node scale-test.mjs && node journal-test.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1"
