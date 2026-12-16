@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {randomUUID} from 'node:crypto'
-import {maskedNameMatches,validNumberConfirmation} from './daraja.mjs'
+import {accountReference,maskedNameMatches,validNumberConfirmation} from './daraja.mjs'
+assert.equal(accountReference('jasper'),'jasper')
+assert.equal(accountReference('jasperotienoouma'),'jasperotieno')
+assert.equal(accountReference('jasper-kisumu'),'jasperkisumu')
 const owner=randomUUID()
 process.env.SENDOFF_OWNER_DIGEST=createHash('sha256').update(owner).digest('hex')
 process.env.SENDOFF_KEY='fixture'
@@ -88,6 +91,7 @@ await call('give',{goal,amount:100,donor:'Test',pay:false})
 const bid={goal,amount:100,donor:'Test',pay:true,song:'A song',artist:'Band',dedication:'With love',request:randomUUID(),phone,bps:200}
 await call('give',{...bid,pay:false},400)
 await call('give',bid)
+assert.equal(stk.AccountReference,slug)
 assert.equal((await call('read')).songs.length,0)
 paid=true
 const cb={Body:{stkCallback:{CheckoutRequestID:'checkout',ResultCode:0}}}
@@ -126,6 +130,7 @@ await call('preserve',renewal,403)
 await call('preserve',{...renewal,amount:1},409,undefined,true)
 const prior=sends
 await call('preserve',renewal,200,undefined,true)
+assert.equal(stk.AccountReference,slug)
 await call('preserve',renewal,409,undefined,true)
 const event={Body:{stkCallback:{CheckoutRequestID:'checkout'+pushes,ResultCode:0}}}
 await call('',event,200,stk.CallBackURL)

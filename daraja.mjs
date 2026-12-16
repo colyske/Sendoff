@@ -131,12 +131,16 @@ export function configured(e=process.env){
  /^[A-Za-z0-9+/]{128,}={0,2}$/.test(e.DARAJA_B2C_SECURITY_CREDENTIAL||''))
 }
 export const origin='https://sendoff-kenya.vercel.app'
-export async function stk(row,token,callback){
+// Display only. CheckoutRequestID still identifies each payment.
+export function accountReference(slug){
+ return slug.replace(/[^a-z0-9]/gi,'').slice(0,12)
+}
+export async function stk(row,token,callback,slug){
  const code=process.env.DARAJA_SHORTCODE,Timestamp=darajaTimestamp()
  const body={BusinessShortCode:code,Timestamp,Password:darajaPassword(code,process.env.DARAJA_PASSKEY,Timestamp)}
  if(callback) Object.assign(body,{TransactionType:'CustomerPayBillOnline',Amount:row.amount,
  PartyA:row.phone,PartyB:code,PhoneNumber:row.phone,CallBackURL:callback,
- AccountReference:'SO'+row.id.replaceAll('-','').slice(0,10),TransactionDesc:'Sendoff'})
+ AccountReference:accountReference(slug),TransactionDesc:'Sendoff'})
  else body.CheckoutRequestID=row.checkout
  const path=callback?'stkpush/v1/processrequest':'stkpushquery/v1/query'
  return jsonResponse(fetch,HOST+'/mpesa/'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)})

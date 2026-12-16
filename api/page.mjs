@@ -384,7 +384,7 @@ async function startPayment(slug,p,revision,row,b){
  await db(slug,revision,p)
  let answer
  try{
- answer=await stk(row,access,origin+'/api/page?kind=stk&slug='+slug+'&ref='+row.id+'&token='+token)
+ answer=await stk(row,access,origin+'/api/page?kind=stk&slug='+slug+'&ref='+row.id+'&token='+token,slug)
  check(String(answer.ResponseCode)==='0'&&validConversation(answer.CheckoutRequestID)&&validConversation(answer.MerchantRequestID))
  }catch{
  await mutate(slug,q=>{const r=paymentRows(q).find(r=>r.id===row.id);r.payment='Review';return true})
