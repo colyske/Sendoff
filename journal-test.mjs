@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import {included} from './journal/reserve.mjs'
+const rates={pricing:{input:'0.0000001',output:'0.0000004'}}
+assert(included(rates,{balance:'4.90'}))
+for(const credit of [null,{balance:0},{balance:6},{tier:'paid',balance:3}])assert(!included(rates,credit))
+assert(!included({pricing:{input:1,output:2}},{balance:5}))
 import {readFileSync} from 'node:fs'
 import {validate,parseNews,xml} from './journal/core.mjs'
 import {render} from './journal/render.mjs'
