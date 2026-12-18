@@ -115,7 +115,7 @@ async function platformPage(role,b){
  check(!['Withdrawals','Referrals'].includes(section)||role==='Owner')
  check(role!=='Admin'||['Overview','Memorials','Payouts'].includes(section))
  const filter_by=b.filter||'All',idx=b.index??0
- check(Number.isSafeInteger(idx)&&idx>=0&&idx<=1000000&&['All','Pending','Review','Paid','Sending','Confirmed','Failed','Pledged'].includes(filter_by))
+ check(Number.isSafeInteger(idx)&&idx>=0&&idx<=1000000&&['All','Pending','Review','Paid','Declined','Sending','Confirmed','Failed','Pledged'].includes(filter_by))
  const data=await financeDb('rpc/sendoff_dashboard',{section,idx,filter_by})
  if(role!=='Owner'){
  delete data.destination
@@ -162,6 +162,7 @@ async function changeControl(a,b){
 async function withdrawFees(b){
  check(configured()&&b.confirm===true&&typeof b.request==='string'&&uuidPattern.test(b.request))
  const amount=money(b.amount)
+ check(amount>=10,'Wait until you have at least KSh 10 to withdraw.',400)
  const wallet=await walletSettings()
  check(b.version===wallet.version&&amount<=250000&&b.fee===b2cFee(amount,wallet.bands),'Refresh the withdrawal amount and fee',409)
 
@@ -186,27 +187,39 @@ async function withdrawalResult({kind,ref,token},body){
  const path='sendoff_withdrawals?id=eq.'+ref
  const [t]=await financeDb(path,undefined,'GET')
  check(t&&t.digest===hash(token)&&t.conversation_id&&t.originator_id&&body.Result?.ConversationID===t.conversation_id&&body.Result.OriginatorConversationID===t.originator_id)
- if(t.status!=='Paid'){
+ if(heldTransfer(t)){
  const update=transferOutcome(t,kind,body.Result)
- const code=String(body.Result.ResultCode??'')
- update.provider_code=/^-?\d{1,10}$/.test(code)?code:null
- update.responded_at=now()
- update.review_reason=update.status==='Paid'?null:kind==='timeout'?'Provider timeout':
-  code==='0'?'Receipt or payment details did not match':update.provider_code?'Provider returned a non-zero result':'Incomplete provider response'
- await financeDb(path+'&status=neq.Paid',update,'PATCH')
+ await financeDb(path+'&status=in.(Sending,Pending,Review)',update,'PATCH')
  }
  return {ResultCode:0,ResultDesc:'Accepted'}
 }
+const heldTransfer=t=>!['Paid','Declined','Cancelled'].includes(t.status)
+const declineReasons={
+ 1:'Insufficient funds in the M-Pesa business account.',
+ 2:'Below the KSh 10 M-Pesa minimum.',
+ 3:'Above the M-Pesa transfer limit.',
+ 4:'The daily transfer limit would be exceeded.',
+ 8:'The recipient’s M-Pesa wallet would exceed its balance limit.',
+ 11:'The business M-Pesa account is inactive.',
+ 21:'The business operator lacks payout permission.',
+ 2001:'M-Pesa rejected the business operator credentials.'
+}
 function transferOutcome(t,kind,r){
+ const code=String(r.ResultCode??'')
+ const meta={provider_code:/^-?\d{1,10}$/.test(code)?code:null,responded_at:now()}
  const params=r.ResultParameters?.ResultParameter
  const param=k=>Array.isArray(params)?params.find(x=>x.Key===k)?.Value:undefined
+ if(kind==='result'&&String(r.ResultType??0)==='0'&&Object.hasOwn(declineReasons,code)&&!param('TransactionReceipt')){
+  return {...meta,status:'Declined',review_reason:declineReasons[code]+' Funds released.',completed:now()}
+ }
  if(kind==='result'&&String(r.ResultCode)==='0'&&Number(param('TransactionAmount'))===t.amount_minor/100&&
  typeof r.TransactionID==='string'&&/^[A-Z0-9]{8,20}$/.test(r.TransactionID)&&
  (!param('TransactionReceipt')||param('TransactionReceipt')===r.TransactionID)&&
  (!param('ReceiverPartyPublicName')||String(param('ReceiverPartyPublicName')).split(' ')[0]===t.msisdn)){
- return {status:'Paid',receipt:r.TransactionID,completed:now()}
+ return {...meta,status:'Paid',review_reason:null,receipt:r.TransactionID,completed:now()}
  }
- return {status:'Review'}
+ return {...meta,status:'Review',review_reason:kind==='timeout'?'M-Pesa timed out. Check the statement before retrying.':
+  code==='0'?'The receipt or transfer details did not match.':'M-Pesa did not confirm a final outcome. Check the statement.'}
 }
 async function refreshSettlement(b,role){
  check(typeof b.memorial==='string'&&isSubdomainSlug(b.memorial)&&typeof b.ref==='string'&&uuidPattern.test(b.ref))
@@ -392,7 +405,7 @@ const phoneNumber=x=>str(x,25,true).replace(/[\s()-]/g,'').replace(/^(\+254|0)/,
 const pending=r=>['Sending','Pending','Review'].includes(r.payment)
 function balance(p){
  const earned=p.ledger.reduce((n,r)=>n+(r.event&&r.status==='Confirmed'&&r.recipient===p.recipient?r.netMinor:0),0)
- const held=(p.transfers||[]).reduce((n,t)=>n+(t.recipient===p.recipient?t.amount_minor+(t.costMinor||0)-(t.topUpMinor||0):0),0)
+ const held=(p.transfers||[]).reduce((n,t)=>n+(t.status!=='Declined'&&t.recipient===p.recipient?t.amount_minor+(t.costMinor||0)-(t.topUpMinor||0):0),0)
  return earned-held
 }
 const safeTransfer=({digest,...t})=>t
@@ -474,27 +487,28 @@ function milestone(n){
 export function payoutPlan(minor,bands,final){
  if(!Number.isSafeInteger(minor)||minor<=0)return {amount:0,topUpMinor:0}
  const limit=final?Math.ceil(minor/100)*100:minor
- const amount=maxTransfer(limit,final?1:10,bands)
+ const amount=maxTransfer(limit,10,bands)
  const topUpMinor=amount?Math.max(0,(amount+b2cFee(amount,bands))*100-minor):0
  check(topUpMinor<100&&(final||!topUpMinor))
  return {amount,topUpMinor}
 }
 export function finalPayout(p){
  if(!lifetime(p)?.private||paymentRows(p).some(pending))return false
- // Contributions are whole KSh. Below the KSh 1 gross minimum there
- // is no money to transfer or post as income. Pledges never count.
+ // The final payment must still meet Safaricom's B2C minimum.
  const gross=p.ledger.reduce((sum,r)=>r.status==='Confirmed'&&r.event?sum+r.amount:sum,0)
- return Number.isSafeInteger(gross)&&gross>=1
+ return Number.isSafeInteger(gross)&&gross>=10
 }
 async function wake(slug){
  for(let attempt=0;attempt<2;attempt++){
  try{
  const {payload:p,revision}=await db(slug)
- if(!authorized(p)||p.transfers?.some(t=>t.status!=='Paid'))return
+ if(!authorized(p)||p.transfers?.some(heldTransfer))return
+ const last=p.transfers?.at(-1)
+ if(last?.status==='Declined'&&!p.ledger.some(r=>r.event&&r.confirmed>last.completed))return
  const minor=balance(p),final=finalPayout(p)
  if(minor<=0||(!final&&minor<100*(p.milestone||10)))return
  const settings=await walletSettings(),{amount}=payoutPlan(minor,settings.bands,final)
- if(amount<1)return
+ if(amount<10)return
  await dispatch(slug,p,revision,{amount,recipient:p.recipient},true,settings,final)
  return
  }catch(error){
@@ -654,11 +668,11 @@ async function dispatch(slug,p,revision,b,automatic=false,settings,final=false){
  if(topUpMinor){
  // Even across multiple settlements, rounding cannot consume other families' funds.
  const fees=p.ledger.reduce((s,r)=>r.status==='Confirmed'&&r.event?s+r.feeMinor:s,0)
- const spent=(p.transfers||[]).reduce((s,t)=>s+(t.topUpMinor||0),0)
+ const spent=(p.transfers||[]).reduce((s,t)=>s+(t.status==='Declined'?0:t.topUpMinor||0),0)
  check(Number.isSafeInteger(fees)&&spent+topUpMinor<=fees,'Check previous payout and charge totals',409)
  }
  check(enabled(p)&&b.recipient===p.recipient&&amount>0&&amount===b.amount,'Check recipient and available amount',409)
- check(!(p.transfers||[]).some(t=>t.status!=='Paid'),'Reconcile the last transfer first',409)
+ check(!(p.transfers||[]).some(heldTransfer),'Reconcile the last transfer first',409)
  let verification
  if(automatic){
  check(authorized(p))
@@ -710,7 +724,7 @@ async function callback(query,body){
  await mutate(slug,q=>{
  const t=q.transfers?.find(x=>x.id===ref),r=body.Result
  check(t&&t.digest===hash(token)&&t.conversation_id&&r?.ConversationID===t.conversation_id&&r.OriginatorConversationID===t.originator_id)
- if(t.status==='Paid')return false
+ if(!heldTransfer(t))return false
  const update=transferOutcome(t,kind,r)
  if(update.receipt)check(!q.transfers.some(x=>x.receipt===update.receipt))
  Object.assign(t,update)
@@ -947,7 +961,7 @@ export default async function handler(req,res){
  if(a==='manage'){
  check(manager||legacy)
  const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,renewals,referral,...view}=p
- return res.json({...view,life,pledgeLimit:pledgeLimit(p),plans:(await policy()).payload.plans||defaultPlans,receipts:renewals?.map(({amount,years,at,payment})=>({amount,years,at,payment})),bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
+ return res.json({...view,life,pledgeLimit:pledgeLimit(p),plans:(await policy()).payload.plans||defaultPlans,receipts:renewals?.map(({amount,years,at,payment})=>({amount,years,at,payment})),bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(heldTransfer)||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
  }
  if(a==='releaseBalance'){
  check(manager&&authorized(p))
@@ -1006,7 +1020,7 @@ export default async function handler(req,res){
  case 'milestone':p.milestone=milestone(b.milestone);break
  case 'deadline':p.deadline=pledgeDate(p,b.deadline);break
  case 'treasurer':
- check((!balance(p)||(!p.approved&&p.contact?.number==='+'+phoneNumber(b.phone)&&p.contact?.name===b.treasurerName))&&!p.ledger.some(pending)&&!p.transfers?.some(t=>t.status!=='Paid'),'Reconcile outstanding funds before changing treasurer',409)
+ check((!balance(p)||(!p.approved&&p.contact?.number==='+'+phoneNumber(b.phone)&&p.contact?.name===b.treasurerName))&&!p.ledger.some(pending)&&!p.transfers?.some(heldTransfer),'Reconcile outstanding funds before changing treasurer',409)
  assignTreasurer(p,b);delete p.approved;delete p.verification;delete p.automatic
  if(!await enableTreasurer(p,b))return res.json({fallback:true})
  for(const r of p.ledger)if(r.status==='Pledged')r.recipient=p.recipient

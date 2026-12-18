@@ -283,12 +283,12 @@ function settlement(x){
  const amount=maxTransfer(x.balance)
  return '<p>'+esc(x.recipient)+'</p>'+btn('recipientReview:'+x.slug,x.live?'Pause M-Pesa':'Enable automatic payouts','line')+
  (x.automatic?'<p>Automatic payouts on · '+cash(x.balance/100)+' available</p>'+btn('manual:'+x.slug,'Switch to manual payouts','line'):x.live?btn('auto:'+x.slug,'Enable automatic payouts','solid'):'')+
- (x.live&&!x.automatic&&amount>0&&!(x.busy??x.transfers.some(t=>t.status!=='Paid'))?btn('transfer:'+x.slug,'Pay treasurer '+cash(amount),'solid'):'')+
+ (x.live&&!x.automatic&&amount>0&&!(x.busy??x.transfers.some(t=>!['Paid','Declined'].includes(t.status)))?btn('transfer:'+x.slug,'Pay treasurer '+cash(amount),'solid'):'')+
  '<div class=fine>Transfer costs are deducted before payout. Balances below KSh 10 carry forward.</div>'
 }
 function transferList(x){
  const list=[...(x.transfers||[])].reverse()
- return list.length?paged('transfers',list,t=>`<details class=compact><summary><span>${t.final?'Final payout':t.automatic?'Automatic':'Manual'}</span><small>${esc(t.status)}</small><b>${kes(t.amount_minor)}</b></summary><div>${t.at?dateLabel(t.at)+' · ':''}M-Pesa fee ${kes(t.costMinor)}${t.topUpMinor?' · Sendoff added '+kes(t.topUpMinor):''} · ${esc(t.verification)}<br>${esc(t.receipt||t.conversation_id||t.id)}</div></details>`,12):''
+ return list.length?paged('transfers',list,t=>`<details class=compact><summary><span>${t.final?'Final payout':t.automatic?'Automatic':'Manual'}</span><small>${esc(t.status)}</small><b>${kes(t.amount_minor)}</b></summary><div>${t.at?dateLabel(t.at)+' · ':''}${transferMessage(t)}M-Pesa fee ${kes(t.status==='Declined'?0:t.costMinor)}${t.status!=='Declined'&&t.topUpMinor?' · Sendoff added '+kes(t.topUpMinor):''} · ${esc(t.verification)}<br>${esc(t.receipt||t.conversation_id||t.id)}</div></details>`,12):''
 }
 document.onchange=e=>{
  const f=e.target.form
@@ -500,15 +500,15 @@ function graph(m){
 }
 function shortDate(iso){return iso?new Date(iso).toLocaleString('en-GB',{timeZone:'Africa/Nairobi',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):''}
 function activityPage(records,total,payout){
- const tabs=payout?['All','Pending','Sending','Review','Paid']:['All','Confirmed','Pending','Failed','Pledged']
+ const tabs=payout?['All','Pending','Sending','Review','Paid','Declined']:['All','Confirmed','Pending','Failed','Pledged']
  return `<article><div class=spread><h3>${total} ${payout?'treasurer payouts':'contributions'}</h3>${btn(payout&&p.metrics?'refreshPayouts':'refreshOffice',payout?'Refresh payouts':'Refresh contributions','line')}</div>
  <div class=filters>${tabs.map(x=>btn('state:'+x,x===filterBy?'✓ '+x:x,x===filterBy?'solid':'line')).join('')}</div>
  ${payout?'<p class=fine>Refresh checks recorded status and restarts eligible automatic payouts. Pending and uncertain transfers stay reserved.</p>':''}
  ${records.map(x=>`<details class="compact activityRow"><summary><span>${esc(x.name)}</span><time>${shortDate(x.occurred)}</time><small>${esc(x.state)}</small><b>${x.minor?kes(x.minor):''}</b></summary><div><strong>${esc(x.name)}</strong> · ${dateLabel(x.occurred)}
- ${payout&&x.recipient?`<div>${x.automatic?'Automatic':'Manual'} ${esc(x.recipient)}</div>`:''}
+ ${payout?transferMessage(x):''}${payout&&x.recipient?`<div>${x.automatic?'Automatic':'Manual'} ${esc(x.recipient)}</div>`:''}
  ${x.reference?`<div class=receipt>${payout&&x.state==='Paid'?'M-Pesa receipt':payout?'Conversation ID':'STK checkout ID'} <code>${esc(x.reference)}</code></div>`:''}
- ${x.id&&((payout&&x.state!=='Paid')||(!payout&&x.state==='Pending'))?btn('recheck:'+x.id,payout?'Refresh status':'Check with M-Pesa','line'):''}
- ${x.minor?`<div class=fine>${payout?'M-Pesa cost '+kes(x.cost):x.state==='Confirmed'?percent(x.bps)+' fee · '+kes(x.fee)+'<br>Family balance '+kes(x.minor-x.fee):'No fee'}</div>`:''}</div></details>`).join('')||'<p>No matching transactions.</p>'}
+ ${x.id&&((payout&&!['Paid','Declined'].includes(x.state))||(!payout&&x.state==='Pending'))?btn('recheck:'+x.id,payout?'Refresh status':'Check with M-Pesa','line'):''}
+ ${x.minor?`<div class=fine>${payout?'M-Pesa cost '+kes(x.state==='Declined'?0:x.cost):x.state==='Confirmed'?percent(x.bps)+' fee · '+kes(x.fee)+'<br>Family balance '+kes(x.minor-x.fee):'No fee'}</div>`:''}</div></details>`).join('')||'<p>No matching transactions.</p>'}
  ${pager(total)}</article>`
 }
 function controlHistory(kind){
@@ -521,19 +521,26 @@ function rateList(rates){
 function bandRow([limit='',cost='']){
  return '<div class=rateRow>'+input('limit','Up to (KSh)',limit,'number','required min=1 max=250000')+input('cost','Fee (KSh)',cost,'number','required min=0 max=10000')+btn('dropRate','×','line')+'</div>'
 }
+function transferMessage(x){
+ const state=x.status||x.state
+ if(!['Review','Cancelled','Declined'].includes(state))return ''
+ const reason=x.review_reason||'Check the M-Pesa statement before retrying.'
+ return '<p>'+esc(reason)+(x.provider_code!=null?' · M-Pesa code '+esc(x.provider_code):'')+'</p>'
+}
 function wallet(m,records,total){
- const available=m.fees-m.reserved,max=maxTransfer(available,1)
+ const available=m.fees-m.reserved,max=maxTransfer(available,10)
  let control='<p>Read-only snapshot. Use the hosted Owner dashboard to withdraw.</p>'
  if(p.metrics){
  control='<p>Saved M-Pesa number · '+esc(p.destination)+'</p>'
  if(!m.blocked)control+=btn('walletChange','Change number','line')+controlHistory('Number')
  if(m.blocked)control+='<p>Withdrawal awaiting confirmation. Funds are reserved.</p>'
+ else if(available<1000)control+='<p>Minimum withdrawal is KSh 10. Your balance carries forward.</p>'
  else if(!max||!p.destination)control+='<p>No withdrawal available yet.</p>'
- else control+=form('quoteWithdrawal',input('amount','Amount to receive (KSh)',max,'number','min=1 step=1 required max='+max)+'<p class=fine>The M-Pesa charge comes from the available fee balance.</p>','Review withdrawal')
+ else control+=form('quoteWithdrawal',input('amount','Amount to receive (KSh)',max,'number','min=10 step=1 required max='+max)+'<p class=fine>The M-Pesa charge comes from the available fee balance.</p>','Review withdrawal')
  }
  return `<article class=tint><small>Available to withdraw</small><h2>${kes(available)}</h2>${control}</article>
  ${numbers([['Fees earned',kes(m.fees)],['Owner withdrawals',kes(m.withdrawn)],['Referral rewards',kes(m.rewardPaid||0)],['Transfer costs',kes(m.withdrawalCost)],['Final payout rounding',kes(m.rounding||0)],['On hold',kes(m.reserved-(m.rounding||0)-m.withdrawn-(m.rewardPaid||0)-(m.withdrawalCost||0))]])}
- <article><h3>Withdrawals and rewards</h3>${records.map(x=>`<details class=compact><summary><span>${x.referral?"Referral "+esc(x.referral)+" · ":""}${shortDate(x.completed||x.at)}</span><small>${esc(x.status)}</small><b>${kes(x.amount_minor)}</b></summary><div>${dateLabel(x.completed||x.at)} · Cost ${kes(x.cost)}<br>${esc(x.receipt||x.conversation_id||x.id)}</div></details>`).join('')||'No withdrawals yet.'}${pager(total)}</article>`
+ <article><h3>Withdrawals and rewards</h3>${records.map(x=>`<details class=compact><summary><span>${x.referral?"Referral "+esc(x.referral)+" · ":""}${shortDate(x.completed||x.at)}</span><small>${esc(x.status)}</small><b>${kes(x.amount_minor)}</b></summary><div>${transferMessage(x)}${dateLabel(x.completed||x.at)} · Cost ${kes(['Cancelled','Declined'].includes(x.status)?0:x.cost)}<br>${esc(x.receipt||x.conversation_id||x.id)}</div></details>`).join('')||'No withdrawals yet.'}${pager(total)}</article>`
 }
 function ownerView(){
  const {bps,changes,role}=p,admin=role==='Admin',owner=role==='Owner'
@@ -552,7 +559,7 @@ function ownerView(){
  if(owner&&p.referralTerms){
   const {reward,target}=p.referralTerms
   views.Referrals=office==='Referrals'?`<article><small>One reward per new memorial</small><h2>Referral rewards</h2>${form('setReferrals',input('reward','Reward (KSh, minimum 10)',reward,'number','required min=10 max=250000 step=1')+input('target','Confirmed contributions needed (KSh)',target,'number','required min=11 max=100000000 step=1')+'<p id=refCost></p><p class=fine>Changes apply to new memorials. Pledges and link renewals don’t count. Sendoff covers the reward and M-Pesa charge.</p>','Save settings')}</article>
-  <article><h3>Qualified referrals</h3><p class=fine>Queued rewards wait for available fee income. Rewards awaiting confirmation stay reserved. You can withdraw the remaining fees. Check transfers marked Review with M-Pesa before trying again.</p>${records.map(r=>`<details class=compact><summary><span>${esc(r.code)} · •••• ${esc(r.ending)}</span><small>${esc(r.status)}</small><b>${cash(r.reward)}</b></summary><div>${esc(r.slug)} · ${dateLabel(r.qualified)}<br>Threshold ${cash(r.target)} · Charge ${r.cost==null?'—':kes(r.cost)}<br>${esc(r.receipt||r.conversation_id||r.id||'')}${r.status==='Review'?'<br>'+esc(r.review_reason||'Provider reason unavailable')+(r.provider_code!=null?' · Code '+esc(r.provider_code):''):''}</div></details>`).join('')||'No referrals have qualified.'}${pager(total)}</article>`:''
+  <article><h3>Qualified referrals</h3><p class=fine>Queued rewards wait for available fee income. Rewards awaiting confirmation stay reserved. You can withdraw the remaining fees. Check transfers marked Review with M-Pesa before trying again.</p>${records.map(r=>`<details class=compact><summary><span>${esc(r.code)} · •••• ${esc(r.ending)}</span><small>${esc(r.status)}</small><b>${cash(r.reward)}</b></summary><div>${esc(r.slug)} · ${dateLabel(r.qualified)}<br>Threshold ${cash(r.target)} · Charge ${r.cost==null?'—':kes(['Cancelled','Declined'].includes(r.status)?0:r.cost)}<br>${esc(r.receipt||r.conversation_id||r.id||'')}${transferMessage(r)}</div></details>`).join('')||'No referrals have qualified.'}${pager(total)}</article>`:''
  }
  if(!admin){
  views.Staff=people(p.staff,true)
@@ -879,6 +886,7 @@ async function submit(f){
  }
  if(f.id==='create'||f.id==='milestone')b.milestone=number(b.milestone)
  if(f.id==='quoteWithdrawal'){
+ if(Number(b.amount)<10)throw Error('Minimum withdrawal is KSh 10.')
  const amount=Number(b.amount),fee=b2cFee(amount)
  const remaining=(p.metrics.fees-p.metrics.reserved)/100-amount-fee
  if(remaining<0)throw Error('Amount and M-Pesa fee exceed the available balance.')

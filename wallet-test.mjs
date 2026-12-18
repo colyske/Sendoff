@@ -59,7 +59,7 @@ async function call(body,expected,query={}){
  assert.equal(status,expected,JSON.stringify(out))
  return out
 }
-const request={action:'withdrawFees',version:1,amount:4,fee:0,request:randomUUID(),confirm:true,destination:'•••• 0001',key:owner}
+const request={action:'withdrawFees',version:1,amount:10,fee:0,request:randomUUID(),confirm:true,destination:'•••• 0001',key:owner}
 const update={key:owner,action:'updateRates',bands:[[100,0],[250000,8]],version:1,confirm:true,source:'fixture'}
 await call({...update,key:admin},403)
 await call({...update,action:'changeWallet',key:admin},403)
@@ -71,11 +71,13 @@ assert.equal(maxTransfer(100000,10,update.bands),992)
 for(const key of [admin,randomUUID()])await call({...request,key},403)
 await call({action:'refreshPayouts',key:admin},200)
 await call({...request,destination:'•••• 9999'},409)
+await call({...request,amount:4},400)
+assert.equal(sends,0)
 await call(request,200)
 assert.equal(entry.status,'Pending')
 await call(request,409)
 assert.equal(sends,1)
-const result={Result:{ResultCode:0,ConversationID:'C1',OriginatorConversationID:'O1',TransactionID:'EXAMPLE123',ResultParameters:{ResultParameter:[{Key:'TransactionAmount',Value:4}]}}}
+const result={Result:{ResultCode:0,ConversationID:'C1',OriginatorConversationID:'O1',TransactionID:'EXAMPLE123',ResultParameters:{ResultParameter:[{Key:'TransactionAmount',Value:10}]}}}
 await call(result,403,{...callback,token:'incorrect'})
 await call(result,200,callback)
 await call(result,200,callback)
@@ -105,7 +107,7 @@ assert.equal(entry.provider_code,'0')
 assert.match(entry.review_reason,/did not match/)
 await call({Result:{...result.Result,ResultCode:17}},200,callback)
 assert.equal(entry.provider_code,'17')
-assert.match(entry.review_reason,/non-zero/)
+assert.match(entry.review_reason,/Check the statement/)
 await rewardQueue()
 assert.equal(sends,2)
 result.Result.ResultParameters.ResultParameter[0].Value=200
@@ -115,3 +117,14 @@ assert.equal(settlements,2)
 assert.equal(entry.review_reason,null)
 assert.equal(entry.status,'Paid')
 console.log('Referral phone formats, owner permissions, concurrent reservation and callback checks passed')
+entry=null
+await call({...request,request:randomUUID()},200)
+const declined={Result:{ResultType:0,ResultCode:2,ConversationID:'C1',OriginatorConversationID:'O1'}}
+await call(declined,200,{...callback,kind:'timeout'})
+assert.equal(entry.status,'Review')
+await call(declined,200,callback)
+assert.equal(entry.status,'Declined')
+assert.match(entry.review_reason,/KSh 10/)
+await call(declined,200,{...callback,kind:'timeout'})
+assert.equal(entry.status,'Declined')
+assert.equal(settlements,2)

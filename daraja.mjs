@@ -55,7 +55,7 @@ function publicOrigin(value) {
 
 export function paymentRequest(dispatch, callbackToken, credential, env = process.env) {
   const amount = Number(dispatch.amount_minor);
-  if (!Number.isSafeInteger(amount) || amount <= 0 || amount % 100 !== 0 ||
+  if (!Number.isSafeInteger(amount) || amount < 1000 || amount % 100 !== 0 ||
       !/^254[17]\d{8}$/.test(dispatch.msisdn || "") ||
       !/^[a-f0-9]{64}$/.test(callbackToken) ||
       !/^[0-9a-f-]{36}$/i.test(dispatch.id || "") ||
@@ -94,6 +94,7 @@ export async function oauthToken({ env = process.env, fetcher = fetch } = {}) {
 }
 
 export async function submitPayment(request, accessToken, { env = process.env, fetcher = fetch } = {}) {
+  if (!Number.isSafeInteger(request.Amount) || request.Amount < 10) throw new Error("Minimum M-Pesa payout is KSh 10.");
   if (!configured(env)) throw new Error("B2C: Provider dispatch is disabled or not configured.");
   const result = await jsonResponse(fetcher, `${HOST}/mpesa/b2c/v1/paymentrequest`, {
     method: "POST",

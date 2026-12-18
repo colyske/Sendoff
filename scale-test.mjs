@@ -183,10 +183,12 @@ const {payoutPlan,finalPayout}=await import('./api/page.mjs')
 const expired={firstPublished:'2020-01-01',ledger:[{status:'Pledged',amount:5000}]}
 assert.equal(finalPayout(expired),false)
 expired.ledger.push({status:'Confirmed',amount:1,event:'verified'})
+assert.equal(finalPayout(expired),false)
+expired.ledger[1].amount=10
 assert.equal(finalPayout(expired),true)
 assert.equal(finalPayout({...expired,renewals:[{payment:'Pending'}]}),false)
 const {standard}=await import('./public/tariff.mjs')
-for(const [minor,amount,topUpMinor] of [[0,0,0],[1,1,99],[38,1,62],[9800,98,0],[10001,100,0],[10501,101,99],[500000,4991,0],[25001301,250000,0]]){
+for(const [minor,amount,topUpMinor] of [[0,0,0],[1,0,0],[38,0,0],[900,0,0],[901,10,99],[9800,98,0],[10001,100,0],[10501,101,99],[500000,4991,0],[25001301,250000,0]]){
  assert.deepEqual(payoutPlan(minor,standard,true),{amount,topUpMinor})
 }
 assert.equal(payoutPlan(38,standard,false).amount,0)
@@ -204,12 +206,15 @@ row.payload.preserveUntil=new Date(Date.now()-1000).toISOString()
 const donation=row.payload.ledger.find(r=>r.status==='Confirmed')
 Object.assign(donation,{amount:1,feeMinor:2,netMinor:98})
 await daily()
-assert.equal(sends,1)
-assert.equal(b2c.Amount,1)
-assert.equal(row.payload.transfers[0].topUpMinor,2)
+assert.equal(sends,0)
+Object.assign(donation,{amount:10,feeMinor:20,netMinor:980})
 await daily()
 assert.equal(sends,1)
-const receipt={Result:{ResultCode:0,ConversationID:'C1',OriginatorConversationID:'O1',TransactionID:'EXAMPLE123',ResultParameters:{ResultParameter:[{Key:'TransactionAmount',Value:1}]}}}
+assert.equal(b2c.Amount,10)
+assert.equal(row.payload.transfers[0].topUpMinor,20)
+await daily()
+assert.equal(sends,1)
+const receipt={Result:{ResultCode:0,ConversationID:'C1',OriginatorConversationID:'O1',TransactionID:'EXAMPLE123',ResultParameters:{ResultParameter:[{Key:'TransactionAmount',Value:10}]}}}
 for(let repeat=0;repeat<2;repeat++)await call('',receipt,200,b2c.ResultURL)
 await daily()
 assert.equal(sends,1)
