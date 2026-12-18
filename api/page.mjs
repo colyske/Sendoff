@@ -188,6 +188,11 @@ async function withdrawalResult({kind,ref,token},body){
  check(t&&t.digest===hash(token)&&t.conversation_id&&t.originator_id&&body.Result?.ConversationID===t.conversation_id&&body.Result.OriginatorConversationID===t.originator_id)
  if(t.status!=='Paid'){
  const update=transferOutcome(t,kind,body.Result)
+ const code=String(body.Result.ResultCode??'')
+ update.provider_code=/^-?\d{1,10}$/.test(code)?code:null
+ update.responded_at=now()
+ update.review_reason=update.status==='Paid'?null:kind==='timeout'?'Provider timeout':
+  code==='0'?'Receipt or payment details did not match':update.provider_code?'Provider returned a non-zero result':'Incomplete provider response'
  await financeDb(path+'&status=neq.Paid',update,'PATCH')
  }
  return {ResultCode:0,ResultDesc:'Accepted'}
@@ -254,7 +259,7 @@ async function ownerRequest(a,key,b){
  if(a==='setReferrals'){
   check(role==='Owner'&&revision===b.revision)
   const target=money(b.target),reward=money(b.reward)
-  check(reward<target&&reward<=250000,'Set a reward below the target and up to KSh 250,000',400)
+  check(reward>=10&&reward<target&&reward<=250000,'Set a reward of at least KSh 10, below the target and up to KSh 250,000',400)
   payload.referralTerms={target,reward}
   ;(payload.referralHistory??=[]).push({target,reward,at:now()})
   await db('owner',revision,payload)
