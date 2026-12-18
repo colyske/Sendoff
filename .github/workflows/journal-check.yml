@@ -1,5 +1,9 @@
 name: Sendoff Journal verification
 on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/journal-check.yml']
   schedule:
     - cron: '15 4 * * *'
 permissions: {}
@@ -15,12 +19,24 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_LOGS_TOKEN }}
         run: |
           if [ -z "$VERCEL_TOKEN" ]; then
-            echo "::warning::Missing VERCEL_LOGS_TOKEN"
-            exit 0
+            echo "::error::Missing VERCEL_LOGS_TOKEN"
+            exit 1
           fi
           ./node_modules/.bin/vercel logs --project prj_pLJurYAlAsnKqJpuy5zhdfC6EvHh --scope colyske --environment production --since "$(date -u +%F)T03:00:00Z" --query /api/publish --expand --json --token "$VERCEL_TOKEN" > "$RUNNER_TEMP/publisher.jsonl"
+      - name: Verify publisher log access without publishing
+        if: github.event_name != 'schedule'
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          rows = [json.loads(line) for line in (pathlib.Path(os.environ['RUNNER_TEMP'])/'publisher.jsonl').read_text().splitlines()]
+          count = sum(r.get('requestPath') == '/api/publish' and r.get('environment') == 'production' for r in rows)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as report:
+              print(f'Sendoff production publisher requests read from Vercel: {count}', file=report)
+          if not count:
+              raise SystemExit('No production publisher requests found')
+          PY
       - name: Compare live edition with scheduled publication
-        if: always()
+        if: always() && github.event_name == 'schedule'
         run: |
           python3 - <<'PY'
           import os, json, pathlib, re, urllib.request, xml.etree.ElementTree as ET
