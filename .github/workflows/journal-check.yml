@@ -1,0 +1,47 @@
+name: Sendoff Journal verification
+on:
+  schedule:
+    - cron: '10 4 19 12 *'
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the 19 December 2026 edition
+        run: |
+          [ "$(date -u +%F)" = 2026-12-19 ] || exit 0
+          python3 - <<'PY'
+          import os, urllib.request, xml.etree.ElementTree as ET
+          from email.utils import parsedate_to_datetime
+          from datetime import timezone, timedelta
+          base = 'https://www.sendoff.site'
+          def get(path):
+              with urllib.request.urlopen(base + path, timeout=30) as response:
+                  assert response.status == 200
+                  return response.read().decode()
+          feed = ET.fromstring(get('/blog-feed.xml')).findall('./channel/item')
+          eat = timezone(timedelta(hours=3))
+          editions = [i for i in feed if parsedate_to_datetime(i.findtext('pubDate')).astimezone(eat).date().isoformat() == '2026-12-19']
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
+              print('## Sendoff Journal, 19 December 2026', file=report)
+              print('RSS editions today:', len(editions), file=report)
+              assert len(editions) == 1, 'Expected exactly one new edition'
+              item = editions[0]
+              url = item.findtext('link')
+              assert url.startswith(base+'/blog/')
+              path = url[len(base):]
+              print(url, parsedate_to_datetime(item.findtext('pubDate')).astimezone(eat), file=report)
+              checks = {'Article': '<h1' in get(path), 'Journal': path in get('/blog'),
+                        'RSS': sum(i.findtext('link') == url for i in feed) == 1}
+              for sitemap in ['/sitemap.xml', '/blog-sitemap.xml']:
+                  checks[sitemap] = sum(e.text == url for e in ET.fromstring(get(sitemap)).iter('{*}loc')) == 1
+              for key, ok in checks.items():
+                  print('-', key, 'PASS' if ok else 'FAIL', file=report)
+              print('Scheduled reserve article without AI metadata.' if path == '/blog/asking-for-stories' else 'AI origin unverified.', file=report)
+              print('Public pages cannot establish the trigger. Check the Vercel cron log.', file=report)
+              assert all(checks.values())
+              if path == '/blog/asking-for-stories':
+                  raise SystemExit('Published the prewritten reserve article instead of a new AI article')
+              print('::warning::AI origin and automatic trigger require independent verification')
+          PY
