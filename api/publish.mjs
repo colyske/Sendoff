@@ -1,7 +1,7 @@
 import {journalDb} from '../journal/core.mjs'
 import {replenish,publishAI} from '../journal/reserve.mjs'
 import {createHash} from 'node:crypto'
-export const config={maxDuration:60}
+export const config={maxDuration:180}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store')
  const secret=process.env.CRON_SECRET
