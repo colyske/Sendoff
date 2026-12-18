@@ -32,6 +32,8 @@ global.fetch=async(url,options)=>{
  const u=new URL(url),body=options.body&&JSON.parse(options.body)
  if(url.includes('sendoff_wallet'))return Response.json([{version:1,bands:[[100,0],[250000,8]]}])
  if(u.host.endsWith('supabase.co')){
+ if(url.includes('/sendoff_rewards?'))return Response.json([])
+ if(url.includes('/sendoff_referrers?'))return Response.json([{msisdn:u.searchParams.get('code')==='eq.SELF'?'254700000001':'254700000002'}])
  if(u.searchParams.get('select')==='slug')return Response.json([{slug}])
  if(u.searchParams.get('slug')==='eq.owner')return Response.json([])
  if(options.method==='GET')return Response.json(row?[row]:[])
@@ -64,7 +66,14 @@ await call('create',fallback,409)
 lookup='Another Person'
 await call('create',fallback,409)
 lookup='offline'
-await call('create',fallback)
+await call('create',{...fallback,referral:'SELF'})
+assert.equal(row.payload.referral,undefined)
+row=undefined
+await call('create',{...fallback,referral:'A7B2',reward:9000,target:100000})
+assert.equal(row.payload.referral.code,'A7B2')
+assert.equal(row.payload.referral.reward,200)
+assert.equal(row.payload.referral.target,20000)
+assert.equal((await call('manage',{},200,undefined,true)).referral,undefined)
 assert.equal(row.payload.milestone,5000)
 assert.equal(row.payload.verification,'self_confirmed')
 assert.equal(row.payload.automatic.recipient,row.payload.recipient)
@@ -72,6 +81,7 @@ lookup=name
 await call('treasurer',setup,200,undefined,true)
 assert.equal(row.payload.automatic.verification,'provider')
 await call('publish',{},200,undefined,true)
+assert.equal((await call('read')).referral,undefined)
 const goal=row.payload.goals[0].id
 const wall=ms=>new Date(ms+3*3600000).toISOString().slice(0,16)
 const start=Date.parse(row.payload.firstPublished)

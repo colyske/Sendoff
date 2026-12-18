@@ -17,8 +17,17 @@ import {randomUUID,createHash} from 'node:crypto'
 const owner=randomUUID(),admin=randomUUID(),digest=x=>createHash('sha256').update(x).digest('hex')
 Object.assign(process.env,{SENDOFF_KEY:'fixture',SENDOFF_OWNER_DIGEST:digest(owner),VERCEL_ENV:'production',DARAJA_CONSUMER_KEY:'fake',DARAJA_CONSUMER_SECRET:'fake',DARAJA_B2C_SECURITY_CREDENTIAL:'A'.repeat(344),DARAJA_SHORTCODE:'123456',DARAJA_PASSKEY:'example',DARAJA_B2C_INITIATOR_NAME:'dummy'})
 let entry,callback,sends=0,settlements=0
+let claimed=false
 global.fetch=async(url,options)=>{
  const body=options.body&&JSON.parse(options.body)
+ if(url.includes('sendoff_register_referrer'))return Response.json(body.phone==='254700000123'?'A7B2':null)
+ if(url.includes('sendoff_rewards?'))return Response.json([{id:'fixture'}])
+ if(url.includes('sendoff_claim_reward')){
+  if(claimed)return Response.json(null)
+  claimed=true
+  entry={digest:body.proof,amount_minor:20000,status:'Sending',msisdn:'254700000123'}
+  return Response.json({amount_minor:entry.amount_minor,msisdn:entry.msisdn})
+ }
  if(url.includes('slug=eq.owner'))return Response.json([{revision:1,payload:{staff:[{role:'Admin',digest:digest(admin)}]}}])
  if(url.includes('sendoff_ready_payouts'))return Response.json([])
  if(url.includes('sendoff_wallet'))return Response.json([{msisdn:'254700000001',version:1,bands:[[100,0],[250000,8]]}])
@@ -48,6 +57,7 @@ async function call(body,expected,query={}){
  let status=200,out
  await handler({body,method:'POST',headers:{'content-type':'application/json'},query},{setHeader(){},status(n){status=n;return this},json(o){out=o}})
  assert.equal(status,expected,JSON.stringify(out))
+ return out
 }
 const request={action:'withdrawFees',version:1,amount:4,fee:0,request:randomUUID(),confirm:true,destination:'•••• 0001',key:owner}
 const update={key:owner,action:'updateRates',bands:[[100,0],[250000,8]],version:1,confirm:true,source:'fixture'}
@@ -72,3 +82,27 @@ await call(result,200,callback)
 assert.equal(entry.status,'Paid')
 assert.equal(settlements,1)
 console.log('Admin refresh, protected withdrawal, duplicate dispatch and callback checks passed')
+const {rewardQueue}=await import('./api/page.mjs')
+for(const phone of ['0700 000 123','+254700000123','254700000123']){
+ assert.deepEqual(await call({action:'registerReferral',phone},200),{code:'A7B2',target:20000,reward:200})
+}
+await call({action:'registerReferral',phone:'071'},400)
+const settings={action:'setReferrals',revision:1,target:30000,reward:300,key:owner}
+await call({...settings,key:admin},403)
+await call({...settings,key:randomUUID()},403)
+await call({...settings,reward:30000},400)
+await call({action:'owner',section:'Referrals',key:admin},403)
+assert.equal((await call(settings,200)).referralTerms.reward,300)
+await Promise.all([rewardQueue(),rewardQueue()])
+assert.equal(sends,2)
+assert.equal(entry.status,'Pending')
+await call(result,200,callback)
+assert.equal(entry.status,'Review')
+await rewardQueue()
+assert.equal(sends,2)
+result.Result.ResultParameters.ResultParameter[0].Value=200
+await call(result,200,callback)
+await call(result,200,callback)
+assert.equal(settlements,2)
+assert.equal(entry.status,'Paid')
+console.log('Referral phone formats, owner permissions, concurrent reservation and callback checks passed')

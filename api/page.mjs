@@ -111,15 +111,15 @@ async function financeDb(path,body,method='POST'){
 async function platformPage(role,b){
  if(!process.env.SENDOFF_KEY)return {register:await register(role)}
  const section=b.section||'Overview'
- check(['Overview','Memorials','Contributions','Payouts','Withdrawals','Staff','Fees','Audit'].includes(section))
- check(section!=='Withdrawals'||role==='Owner')
+ check(['Overview','Memorials','Contributions','Payouts','Withdrawals','Referrals','Staff','Fees','Audit'].includes(section))
+ check(!['Withdrawals','Referrals'].includes(section)||role==='Owner')
  check(role!=='Admin'||['Overview','Memorials','Payouts'].includes(section))
  const filter_by=b.filter||'All',idx=b.index??0
  check(Number.isSafeInteger(idx)&&idx>=0&&idx<=1000000&&['All','Pending','Review','Paid','Sending','Confirmed','Failed','Pledged'].includes(filter_by))
  const data=await financeDb('rpc/sendoff_dashboard',{section,idx,filter_by})
  if(role!=='Owner'){
  delete data.destination
- for(const k of ['reserved','withdrawn','withdrawalCost','blocked'])delete data.metrics[k]
+ for(const k of ['reserved','withdrawn','withdrawalCost','rewardPaid','blocked'])delete data.metrics[k]
  if(role==='Admin'){
  const {memorials,published,raising,held,payouts}=data.metrics
  data.metrics={memorials,published,raising,held,payouts}
@@ -172,6 +172,9 @@ async function withdrawFees(b){
  const access=await oauthToken()
  const reserved=await financeDb('rpc/sendoff_reserve_checked',{expected:b.version,charge:b.fee,wid:t.id,kes:amount,proof:hash(token),destination:t.msisdn})
  check(reserved===true,'Insufficient available fees, duplicate request or another withdrawal is pending. Refresh withdrawals.',409)
+ return sendWalletPayment(t,request,access,env)
+}
+async function sendWalletPayment(t,request,access,env){
  let result
  try{result=await submitPayment(request,access,{env})}catch{}
  const status=result?'Pending':'Review'
@@ -217,12 +220,46 @@ async function refreshSettlement(b,role){
  return {status:current.status}
 }
 
+const referralTerms=p=>p.referralTerms||{target:20000,reward:200}
+export function referralPhone(value){
+ const phone=str(value,25,true).replace(/[\s()-]/g,'').replace(/^(?:\+254|254|0)/,'')
+ check(/^[17]\d{8}$/.test(phone),'Enter a Kenyan M-Pesa number',400)
+ return '254'+phone
+}
+async function lookupCode(code){
+ if(typeof code!=='string'||! /^[A-Z0-9]{4}$/.test(code))return
+ const [ref]=await financeDb('sendoff_referrers?select=msisdn&code=eq.'+code,undefined,'GET')
+ return ref?.msisdn
+}
+export async function rewardQueue(rid){
+ if(!configured()||!process.env.SENDOFF_KEY)return
+ const list=await financeDb('sendoff_rewards?select=id&withdrawal=is.null&order=qualified&limit=12'+(rid?'&id=eq.'+rid:''),undefined,'GET')
+ if(!list.length)return
+ const env={...process.env,SENDOFF_ORIGIN:origin},access=await oauthToken()
+ for(const {id:rewardId} of list){
+  const token=nonce(),wid=id()
+  const claim=await financeDb('rpc/sendoff_claim_reward',{rid:rewardId,wid,proof:hash(token)})
+  if(!claim)continue
+  const t={...claim,id:wid,slug:'owner',shortcode:env.DARAJA_SHORTCODE,command_id:'BusinessPayment'}
+  const request=paymentRequest(t,token,env.DARAJA_B2C_SECURITY_CREDENTIAL,env)
+  await sendWalletPayment(t,request,access,env)
+ }
+}
 async function ownerRequest(a,key,b){
  check(typeof key==='string'&&key.length>=32)
  const {payload,revision}=await policy()
  const staff=payload.staff??=[]
  const role=hash(key)===(process.env.SENDOFF_KEY?hosted:local)?'Owner':staff.find(m=>m.digest===hash(key))?.role
  check(role)
+ if(a==='setReferrals'){
+  check(role==='Owner'&&revision===b.revision)
+  const target=money(b.target),reward=money(b.reward)
+  check(reward<target&&reward<=250000,'Set a reward below the target and up to KSh 250,000',400)
+  payload.referralTerms={target,reward}
+  ;(payload.referralHistory??=[]).push({target,reward,at:now()})
+  await db('owner',revision,payload)
+  return {referralTerms:payload.referralTerms,revision:revision+1}
+ }
  if(a==='setPlans'){
  check(role==='Owner'&&revision===b.revision)
  const plans={}
@@ -273,7 +310,7 @@ async function ownerRequest(a,key,b){
  if(a!=='setFee')return {token}
  }
  const info={role,revision:a==='setFee'?revision+1:revision,...await platformPage(role,b)}
- if(role==='Owner')info.plans=payload.plans||defaultPlans
+ if(role==='Owner'){info.plans=payload.plans||defaultPlans;info.referralTerms=referralTerms(payload)}
  if(role!=='Admin'){const w=await walletSettings();info.bands=w.bands;info.version=w.version}
  if(role==='Admin')return info
  if(role==='Owner'&&process.env.SENDOFF_KEY){
@@ -546,8 +583,9 @@ async function reconcile(slug,row,trigger=true){
  const event=verifyProviderPayment(row.checkout,row.id,row.amount*100,'KES',
  {environment:'production',merchantRequestId:row.merchant},()=>({ok:true,result}))
  if(!event.verified&&!event.terminal)return {payment:'Pending'}
- let payment
+ let payment,referral
  await mutate(slug,q=>{
+ referral=q.referral
  const r=paymentRows(q).find(x=>x.id===row.id)
  check(r.checkout===row.checkout&&r.merchant===row.merchant&&r.amount===row.amount)
  payment=r.payment
@@ -571,7 +609,10 @@ async function reconcile(slug,row,trigger=true){
  payment=r.payment
  return true
  })
- if(trigger&&!row.years&&payment==='Confirmed')await wake(slug)
+ if(trigger&&!row.years&&payment==='Confirmed'){
+  await wake(slug)
+  if(referral)await rewardQueue(referral.id).catch(()=>console.warn('Referral processing delayed'))
+ }
  return {payment,resultCode:payment==='Failed'?event.resultCode:undefined}
 }
 async function enableTreasurer(p,b){
@@ -682,11 +723,22 @@ export default async function handler(req,res){
  check(process.env.CRON_SECRET?.length>=32&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET)
  const tariff=await monitorTariffs().catch(()=>['Check failed'])
  const retired=await financeDb('rpc/sendoff_retire',{}).catch(()=>null)
- return res.json({...await recover(),tariff,retired})
+ const recovered=await recover()
+ await rewardQueue().catch(()=>console.warn('Referral processing delayed'))
+ return res.json({...recovered,tariff,retired})
  }
  check(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json'))
  if(req.query?.kind)return res.json(await callback(req.query,req.body))
  const {action:a,slug:requested,key,...b}=req.body
+ if(a==='setReferrals')return res.json(await ownerRequest(a,key,b))
+ if(a==='referralInfo')return res.json({...referralTerms((await policy()).payload),valid:!!await lookupCode(b.code)})
+ if(a==='registerReferral'){
+  const phone=referralPhone(b.phone)
+  const source_hash=hash(now().slice(0,10)+':'+(req.headers['x-vercel-forwarded-for']||req.headers['x-forwarded-for']||req.socket?.remoteAddress))
+  const code=await financeDb('rpc/sendoff_register_referrer',{phone,source_hash})
+  check(code,'Please try again in an hour',429)
+  return res.json({code,...referralTerms((await policy()).payload)})
+ }
  if(a==='rates')return res.json({bands:(await walletSettings()).bands})
  if(['setPlans','changeWallet','updateRates','owner','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs'].includes(a))return res.json(await ownerRequest(a,key,b))
  const slug=['jasper','jasperotienoouma','danielotienoouma'].includes(requested)?'daniel':requested
@@ -724,6 +776,11 @@ export default async function handler(req,res){
  draft.deadline=pledgeDate(draft,b.deadline)
  draft.years=str(b.years||'',80)
  assignTreasurer(draft,b)
+ if(b.referral){
+  const number=await lookupCode(b.referral)
+  if(number&&'+'+number!==draft.contact.number)
+   draft.referral={id:id(),code:b.referral,...referralTerms((await policy()).payload)}
+ }
  draft.milestone=milestone(b.milestone??5000)
  draft.open=true
  draft.goals.push({id:id(),name:'Funeral expenses',target:money(b.target||250000)})
@@ -884,7 +941,7 @@ export default async function handler(req,res){
  const role='Website Manager'
  if(a==='manage'){
  check(manager||legacy)
- const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,renewals,...view}=p
+ const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,renewals,referral,...view}=p
  return res.json({...view,life,pledgeLimit:pledgeLimit(p),plans:(await policy()).payload.plans||defaultPlans,receipts:renewals?.map(({amount,years,at,payment})=>({amount,years,at,payment})),bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(t=>t.status!=='Paid')||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
  }
  if(a==='releaseBalance'){

@@ -20,6 +20,19 @@ const link=base==='https://sendoff.site'?'https://'+slug+'.sendoff.site':base+'/
 $('.brand').href=base
 const [mode,rawKey]=location.hash.slice(1).split('/')
 const ownerRoute=location.pathname==='/owner'
+let attribution=Promise.resolve()
+if(!label&&location.pathname==='/'){
+ const url=new URL(location.href),code=url.searchParams.get('r')?.toUpperCase()
+ if(code){
+  url.searchParams.delete('r')
+  history.replaceState(null,'',url)
+  if(/^[A-Z0-9]{4}$/.test(code)&&!sessionStorage.sendoffReferral){
+   attribution=Promise.resolve().then(()=>api('referralInfo',{code})).then(info=>{
+    if(info.valid)sessionStorage.sendoffReferral=code
+   }).catch(()=>notice('We could not check the referral link. Please open it again.'))
+  }
+ }
+}
 if(ownerRoute&&['owner','staff'].includes(mode)&&rawKey){sessionStorage.sendoffOwner=rawKey;history.replaceState(null,'','/owner')}
 const key=ownerRoute?sessionStorage.sendoffOwner:rawKey
 let p,tab='Overview',timeout,photo
@@ -86,7 +99,7 @@ function footer(q){
 }
 function home(){
  document.title='Sendoff · Family memorials in Kenya'
- tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="${showcase}">Example memorial</a><a href="/blog">Blog</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
+ tools.innerHTML=`<div class=links><a href="#how">How it works</a><a href="${showcase}">Example memorial</a><a href="/blog">Blog</a><a href="#refer">Refer</a><a href="#faq">FAQs</a></div>${committee}${start}${btn('menu',svg('M3 6H21M3 12H21M3 18H21'),'menu')}`
  $('.menu').setAttribute('aria-label','Menu')
  main.innerHTML=`<div class=land><div class=container>
  ${doves}<div class=lead><small>${sprig} For families and funeral committees</small>
@@ -99,6 +112,7 @@ function home(){
  <div class="container steps" id=how><h2>How it works</h2><ol class=three>${features.map(([s,t,d])=>`<li>${s}<h3>${t}</h3><p>${d}</p></li>`).join('')}</ol>${start}</div>
  <div class=journey><div class=container><div><small>Fictional example</small><h2>See Jasper’s memorial</h2><p>See what friends and family see when they open a Sendoff link. You can try any of these options without making a payment.</p><a class="example-link" href="${showcase}">${openBook} Open the example memorial ${arrow}</a></div><div class=ways>${[['song','♫','Bid on a song','Choose a favourite for the journey'],['meal','◌','Share a meal','Sponsor lunch after the service'],['nets','≈','Pass on his craft','Help an apprentice buy fishing nets']].map(([k,i,t,s])=>`<a href="${showcase}#${k}"><i aria-hidden="true">${i}</i><div><strong>${t}</strong><br>${s}</div><b aria-hidden="true">↗</b></a>`).join('')}</div></div></div>
  <section class=journalInvite><small>The Sendoff Journal</small><h2>A little help with the next step</h2><p>From the first committee meeting to the journey home, find practical guides for your family.</p><a class="pill line" href="/blog">Read the blog ${arrow}</a></section>
+ <div class=container id=refer><article class=tint><small>Share Sendoff</small><h2>Know a committee that could use Sendoff?</h2><p>Share your personal link and earn an M-Pesa reward when a new memorial reaches its contribution milestone. Sendoff pays the reward.</p>${btn('refer','Get my referral link →','solid')}</article></div>
  <div class=questions id=faq><div class=container><h2>Questions families ask</h2>${[
  ['What do we need to get started?','Enter the name of the deceased and the committee treasurer’s full names and M-Pesa number. Review the draft and publish when the family agrees. You can add a photo, dates, a livestream or directions later.'],
  ['Who can see our page?','Anyone with the shared link can read it. We ask search engines to leave it out of search results. Keep the Website Manager password private.'],
@@ -106,7 +120,7 @@ function home(){
  ['Can we keep the memorial after the funeral?','Yes. Stop fundraising and hide the programme when you are ready. The first 90 days are free. Before the 90 days end, save a PDF or pay to keep the link for another 1, 3, 5 or 10 years. Otherwise the link retires.']
  ].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></div>
  ${footer()}`
- if(['#how','#faq'].includes(location.hash))$(location.hash).scrollIntoView()
+ if(['#how','#faq','#refer'].includes(location.hash))$(location.hash).scrollIntoView()
 }
 const local=location.hostname==='127.0.0.1'||location.hostname==='localhost'
 function shareBody(){
@@ -518,8 +532,8 @@ function wallet(m,records,total){
  else control+=form('quoteWithdrawal',input('amount','Amount to receive (KSh)',max,'number','min=1 step=1 required max='+max)+'<p class=fine>The M-Pesa charge comes from the available fee balance.</p>','Review withdrawal')
  }
  return `<article class=tint><small>Available to withdraw</small><h2>${kes(available)}</h2>${control}</article>
- ${numbers([['Fees earned',kes(m.fees)],['Withdrawn',kes(m.withdrawn)],['Transfer costs',kes(m.withdrawalCost)],['Final payout rounding',kes(m.rounding||0)],['On hold',kes(m.reserved-(m.rounding||0)-m.withdrawn-(m.withdrawalCost||0))]])}
- <article><h3>Withdrawal history</h3>${records.map(x=>`<details class=compact><summary><span>${shortDate(x.completed||x.at)}</span><small>${esc(x.status)}</small><b>${kes(x.amount_minor)}</b></summary><div>${dateLabel(x.completed||x.at)} · Cost ${kes(x.cost)}<br>${esc(x.receipt||x.conversation_id||x.id)}</div></details>`).join('')||'No withdrawals yet.'}${pager(total)}</article>`
+ ${numbers([['Fees earned',kes(m.fees)],['Owner withdrawals',kes(m.withdrawn)],['Referral rewards',kes(m.rewardPaid||0)],['Transfer costs',kes(m.withdrawalCost)],['Final payout rounding',kes(m.rounding||0)],['On hold',kes(m.reserved-(m.rounding||0)-m.withdrawn-(m.rewardPaid||0)-(m.withdrawalCost||0))]])}
+ <article><h3>Withdrawals and rewards</h3>${records.map(x=>`<details class=compact><summary><span>${x.referral?"Referral "+esc(x.referral)+" · ":""}${shortDate(x.completed||x.at)}</span><small>${esc(x.status)}</small><b>${kes(x.amount_minor)}</b></summary><div>${dateLabel(x.completed||x.at)} · Cost ${kes(x.cost)}<br>${esc(x.receipt||x.conversation_id||x.id)}</div></details>`).join('')||'No withdrawals yet.'}${pager(total)}</article>`
 }
 function ownerView(){
  const {bps,changes,role}=p,admin=role==='Admin',owner=role==='Owner'
@@ -535,6 +549,11 @@ function ownerView(){
  if(!admin)views.Contributions=office==='Contributions'?activityPage(records,total,false):''
  views.Payouts=office==='Payouts'?activityPage(records,total,true):''
  if(owner)views.Withdrawals=office==='Withdrawals'?wallet(m,records,total):''
+ if(owner&&p.referralTerms){
+  const {reward,target}=p.referralTerms
+  views.Referrals=office==='Referrals'?`<article><small>One reward per new memorial</small><h2>Referral rewards</h2>${form('setReferrals',input('reward','Reward (KSh)',reward,'number','required min=1 max=250000 step=1')+input('target','Confirmed contributions needed (KSh)',target,'number','required min=2 max=100000000 step=1')+'<p id=refCost></p><p class=fine>Changes apply to new memorials. Pledges and link renewals don’t count. Sendoff covers the reward and M-Pesa charge.</p>','Save settings')}</article>
+  <article><h3>Qualified referrals</h3><p class=fine>Queued rewards wait for available fee income. Transfers marked Review need reconciliation before any further action.</p>${records.map(r=>`<details class=compact><summary><span>${esc(r.code)} · •••• ${esc(r.ending)}</span><small>${esc(r.status)}</small><b>${cash(r.reward)}</b></summary><div>${esc(r.slug)} · ${dateLabel(r.qualified)}<br>Threshold ${cash(r.target)} · Charge ${r.cost==null?'—':kes(r.cost)}<br>${esc(r.receipt||r.id||'')}</div></details>`).join('')||'No referrals have qualified.'}${pager(total)}</article>`:''
+ }
  if(!admin){
  views.Staff=people(p.staff,true)
  views.Fees=`<article><small>Kenya · M-Pesa</small><h2>Platform fee · ${percent(bps)}</h2><p>Sendoff takes this share of confirmed contributions.</p>${owner?form('setFee',input('percent','Platform fee (%)',bps/100,'number','min=0 max=100 required step=0.01')+'<p id=quote></p>','Save fee'):'Read only'}</article>`
@@ -546,6 +565,16 @@ function ownerView(){
  if(!views[office])office='Overview'
  panel(office==='Overview'?'Platform dashboard':office,role,Object.keys(views),office,views[office],'','office')
  if($('#setFee'))feeExample()
+ const settings=$('#setReferrals')
+ if(settings){
+  settings.oninput=()=>{
+   const amount=Number(settings.elements.reward.value),goal=Number(settings.elements.target.value)
+   if(!settings.checkValidity())return $('#refCost').textContent=''
+   const cost=b2cFee(amount),net=goal*bps/10000-amount-cost
+   $('#refCost').textContent='M-Pesa charge '+cash(cost)+'. At this threshold, '+(net<0?'Sendoff covers a shortfall of '+cash(-net):'estimated fees left are '+cash(net))+'.'
+  }
+  settings.oninput()
+ }
 }
 
 let ledgerFilter='All'
@@ -628,6 +657,11 @@ function switchTo(name){
 }
 async function act(a){
  const [cmd,id,extra]=a.split(':')
+ if(cmd==='refer'){
+  const {reward,target}=await api('referralInfo')
+  return modal('Share Sendoff',form('referPhone','<p>Earn <strong>'+cash(reward)+'</strong> when a new memorial created through your link receives '+cash(target)+' in confirmed M-Pesa contributions. One reward per memorial. You can’t refer yourself as treasurer.</p>'+input('phone','Your M-Pesa number','','tel','required maxlength=25 autocomplete=tel placeholder="0712 345 678"')+'<p class=fine>Check your number. Rewards go directly to it. Enter the same number to get your link again. '+legal+'</p>','Get my link'))
+ }
+ if(cmd==='copyReferral'){await navigator.clipboard.writeText($('#refLink').textContent);return notice('Link copied')}
  if(cmd==='extend')return modal('Extend for '+id+(id==='1'?' year':' years'),form('preserve','<p>This payment goes to Aster Azure Ltd. It does not count towards the family’s collection.</p><input type=hidden name=years value="'+id+'">'+input('phone','M-Pesa number','','tel','required'),'Pay '+cash(p.plans[id])+' once'))
  if(cmd==='top')return window.scrollTo(0,0)
  if(cmd==='jump')return document.getElementById(id)?.scrollIntoView({block:'start'})
@@ -793,6 +827,16 @@ if(['toggle'].includes(cmd)||id){
 }
 async function submit(f){
  const d=new FormData(f),b=Object.fromEntries(d)
+ if(f.id==='setReferrals'){
+  Object.assign(p,await api('setReferrals',{revision:p.revision,reward:Number(b.reward),target:Number(b.target)}))
+  ownerView();return notice('Referral settings saved')
+ }
+ if(f.id==='referPhone'){
+  const {code,reward,target}=await api('registerReferral',{phone:b.phone})
+  const url='https://sendoff.site/?r='+code
+  const message='Here’s a way to share funeral plans, collect M-Pesa contributions and receive tributes in one place. I may earn a referral reward from Sendoff. '+url
+  return modal('Your referral link','<p id=refLink>'+esc(url)+'</p><div class=actions>'+btn('copyReferral','Copy link','line')+'<a class="solid pill" href="https://wa.me/?text='+encodeURIComponent(message)+'" target="_blank" rel="noopener">Share on WhatsApp</a></div><p>Earn '+cash(reward)+' at '+cash(target)+' confirmed. Check that your number ends in '+esc(b.phone.replace(/\D/g,'').slice(-4))+'.</p>')
+ }
  if(f.id==='setPlans'){Object.assign(p,await api('setPlans',{revision:p.revision,plans:Object.fromEntries(Object.entries(b).map(([k,v])=>[k,Number(v)]))}));ownerView();notice('Prices saved');return}
  if(f.id==='preserve'){b.years=Number(b.years);b.amount=p.plans[b.years];b.end=p.life.end;b.request=f.dataset.request??=crypto.randomUUID()}
  if(b.picture?.size)b.photo=await portraitFile(b.picture)
@@ -845,8 +889,10 @@ async function submit(f){
  if(f.id==='setFee'){p=await api('setFee',{bps:Math.round(Number(b.percent)*100),revision:p.revision});ownerView();notice('Fee saved');return}
  if(['create','treasurer'].includes(f.id)){b.approve=!!b.approve;b.riskAccepted=!!b.riskAccepted}
  if(f.getAttribute('id')==='create'){
- const r=await api('create',{...b,medicalTarget:b.medicalTarget?number(b.medicalTarget):null,target:number(b.target),slug:b.address})
+ await attribution
+ const r=await api('create',{...b,referral:sessionStorage.sendoffReferral,medicalTarget:b.medicalTarget?number(b.medicalTarget):null,target:number(b.target),slug:b.address})
  if(r.fallback)return confirmPhone(f)
+ sessionStorage.removeItem('sendoffReferral')
  sessionStorage.removeItem('sendoffDraft')
 
  location.assign('/m/'+b.address+'#manager');return
