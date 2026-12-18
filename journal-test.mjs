@@ -28,12 +28,24 @@ await publish({method:'POST',body:{action:'publishToday',key:'x'.repeat(64)},hea
 assert.equal(status,403)
 process.env.SENDOFF_KEY='fake'
 process.env.VERCEL_OIDC_TOKEN='fake'
-global.fetch=async url=>{
+global.fetch=async (url,opt)=>{
+ if(url.endsWith('sendoff_append_guide')){
+  assert.equal(JSON.parse(opt.body).draft.method,'worked-example')
+  return Response.json(true)
+ }
  if(url.includes('sendoff_journal'))return Response.json([{title:'Planning transport',published:'today'}])
  if(url.endsWith('models'))return Response.json({data:[{id:'nvidia/nemotron-3.5-lightning-free',pricing:{input:'1',output:'0'}}]})
  throw Error('Paid model should not be called')
 }
-assert.equal(await replenish(),'no-free-model')
+assert.equal(await replenish(),'example: no-free-model')
 delete process.env.VERCEL_OIDC_TOKEN
-assert.equal(await replenish('mock-runtime-token'),'no-free-model')
+assert.equal(await replenish('mock-runtime-token'),'example: no-free-model')
+const {workedGuide}=await import('./journal/examples.mjs')
+const titles=queue.map(a=>a.title)
+for(let i=0;i<3;i++){
+ const item=workedGuide(titles,'2026-12-18')
+ review(item,titles)
+ titles.push(item.title)
+}
+assert.equal(workedGuide(titles,'2026-12-18'),null)
 console.log('PASS journal content, duplicate guard, pagination, embargo, share, RSS, sitemap, news filtering, cron auth and model cost guard')
