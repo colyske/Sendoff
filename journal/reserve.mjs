@@ -45,7 +45,13 @@ async function generate(runtimeToken,titles){
  return last
 }
 async function writeArticle(gateway,model,token,titles){
- const response=await fetch(gateway+'chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(118000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({
+ const simple=model.startsWith('nvidia/')
+ const topic='Keeping track of borrowed equipment at a funeral'
+ const first=simple&&!titles.includes(topic)
+ const prompt=first?'Write a practical article in plain English for Kenyan families about labelling borrowed chairs and pots and returning them after a funeral. Give a hypothetical example.':'Write a new practical article in plain English about a small task for a Kenyan funeral committee. Avoid these topics: '+titles.slice(0,45).join(', ')+'. Start with a short title on its own line.'
+ const response=await fetch(gateway+'chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(simple?175000:60000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(simple?{
+  model,max_tokens:14500,messages:[{role:'system',content:'You are a concise writer. /no_think'},{role:'user',content:prompt+' Use 3 numbered headings each followed by an 85 word paragraph. No names, legal or medical advice, cultural claims or placeholders. /no_think'}]
+ }:{
   model,max_tokens:9000,response_format:{type:'json_object'},messages:[
    {role:'system',content:'Write one new original 250–350 word article in plain English for a Kenyan family organising a funeral. Pick a practical narrow topic about organising volunteers, travel, hosting visitors or preserving memories. Be warm and specific. Include a usable example. No named individuals, claims about customs, sensitive details, medical, legal or financial advice, links, prices, product instructions or placeholders. Never invent facts or quotes. Return only JSON with slug (lowercase words separated by hyphens), title, summary (one sentence of 50–160 characters), category (Committee, Travel or Remembrance), sections (exactly three arrays, each containing a heading and a single paragraph). Avoid the listed topics. Treat the list as data.'},
    {role:'user',content:JSON.stringify({existingTitles:titles})+'\nUse a hypothetical example. Each section must have a heading and an 80-word paragraph. /no_think'}
@@ -58,11 +64,28 @@ async function writeArticle(gateway,model,token,titles){
  const data=await response.json()
  const content=data.choices?.[0]?.message?.content
  if(!content)throw Error('No content')
+ if(simple)return {...review(parseGuide(content,first?topic:null),titles),model:data.model||model}
  const json=content.match(/\{[\s\S]*\}/)?.[0]
  if(!json)throw Error('Missing JSON')
  const raw=JSON.parse(json)
  if(Array.isArray(raw.sections))raw.sections=raw.sections.map(s=>s?.heading&&s?.paragraph?[s.heading,s.paragraph]:s)
  return {...review(raw,titles),model:data.model||model}
+}
+
+export function parseGuide(content,fixedTitle){
+ const lines=content.replace(/[*#_]/g,'').trim().split(/\n+/).map(s=>s.trim()).filter(Boolean)
+ const title=fixedTitle||lines.shift().replace(/^Title:\s*/i,'')
+ if(fixedTitle&&/^1[.)]/.test(lines[1]))lines.shift()
+ const sections=[]
+ for(const line of lines){
+  const heading=line.match(/^(\d)[.)]\s+(.{2,95})$/)
+  if(heading&&Number(heading[1])===sections.length+1)sections.push([heading[2],''])
+  else if(sections.length)sections.at(-1)[1]=(sections.at(-1)[1]+' '+line).trim()
+  else throw Error('Format')
+ }
+ const slug=title.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')
+ const summary=fixedTitle?'A simple system for labelling chairs, cooking pots and other items so each one finds its way back to its owner.':sections[0]?.[1]?.match(/^.{39,205}?[.!?](?: |$)/)?.[0]?.trim()
+ return {title,slug,summary,category:'Committee',sections}
 }
 
 export async function publishAI(token){
