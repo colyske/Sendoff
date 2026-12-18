@@ -50,7 +50,7 @@ async function generate(runtimeToken,titles){
 }
 export function included(entry,credits){
  const balance=Number(credits?.balance)
- return balance>=0.01&&balance<=5&&credits?.tier!=='paid'&&credits?.is_paid!==true&&
+ return balance>=0.01&&balance<=5&&credits?.tier==='free'&&credits?.is_paid!==true&&
   Number(entry?.pricing?.input)>0&&Number(entry.pricing.input)<=0.0000001&&
   Number(entry?.pricing?.output)>0&&Number(entry.pricing.output)<=0.0000004
 }
