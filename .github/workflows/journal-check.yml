@@ -1,20 +1,31 @@
 name: Sendoff Journal verification
 on:
   schedule:
-    - cron: '10 4 19 12 *'
+    - cron: '15 4 * * *'
 permissions: {}
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check the 19 December 2026 edition
+      - name: Install pinned Vercel CLI
+        run: npm install --ignore-scripts --no-audit --no-fund vercel@62.7.0
+      - name: Read Sendoff production publisher logs
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_LOGS_TOKEN }}
         run: |
-          [ "$(date -u +%F)" = 2026-12-19 ] || exit 0
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::warning::Missing VERCEL_LOGS_TOKEN"
+            exit 0
+          fi
+          ./node_modules/.bin/vercel logs --project prj_pLJurYAlAsnKqJpuy5zhdfC6EvHh --scope colyske --environment production --since "$(date -u +%F)T03:00:00Z" --query /api/publish --expand --json --token "$VERCEL_TOKEN" > "$RUNNER_TEMP/publisher.jsonl"
+      - name: Compare live edition with scheduled publication
+        if: always()
+        run: |
           python3 - <<'PY'
-          import os, urllib.request, xml.etree.ElementTree as ET
+          import os, json, pathlib, re, urllib.request, xml.etree.ElementTree as ET
           from email.utils import parsedate_to_datetime
-          from datetime import timezone, timedelta
+          from datetime import datetime, timezone, timedelta
           base = 'https://www.sendoff.site'
           def get(path):
               with urllib.request.urlopen(base + path, timeout=30) as response:
@@ -22,9 +33,10 @@ jobs:
                   return response.read().decode()
           feed = ET.fromstring(get('/blog-feed.xml')).findall('./channel/item')
           eat = timezone(timedelta(hours=3))
-          editions = [i for i in feed if parsedate_to_datetime(i.findtext('pubDate')).astimezone(eat).date().isoformat() == '2026-12-19']
+          today = datetime.now(eat).date()
+          editions = [i for i in feed if parsedate_to_datetime(i.findtext('pubDate')).astimezone(eat).date() == today]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
-              print('## Sendoff Journal, 19 December 2026', file=report)
+              print('## Sendoff Journal', today, file=report)
               print('RSS editions today:', len(editions), file=report)
               assert len(editions) == 1, 'Expected exactly one new edition'
               item = editions[0]
@@ -35,13 +47,34 @@ jobs:
               checks = {'Article': '<h1' in get(path), 'Journal': path in get('/blog'),
                         'RSS': sum(i.findtext('link') == url for i in feed) == 1}
               for sitemap in ['/sitemap.xml', '/blog-sitemap.xml']:
-                  checks[sitemap] = sum(e.text == url for e in ET.fromstring(get(sitemap)).iter('{*}loc')) == 1
+                  checks[sitemap] = sum(e.text == url for e in ET.fromstring(get(sitemap)).findall('.//{*}loc')) == 1
               for key, ok in checks.items():
                   print('-', key, 'PASS' if ok else 'FAIL', file=report)
-              print('Scheduled reserve article without AI metadata.' if path == '/blog/asking-for-stories' else 'AI origin unverified.', file=report)
-              print('Public pages cannot establish the trigger. Check the Vercel cron log.', file=report)
+              logfile = pathlib.Path(os.environ['RUNNER_TEMP'])/'publisher.jsonl'
+              if not logfile.exists() or not logfile.stat().st_size:
+                  print('No runtime logs. Check VERCEL_LOGS_TOKEN and Vercel access.', file=report)
+                  raise SystemExit('Unverified publication trigger')
+              matched = {}
+              for line in logfile.read_text().splitlines():
+                  row = json.loads(line)
+                  if (row.get('requestMethod'),row.get('requestPath'),row.get('responseStatusCode')) != ('GET','/api/publish',200):
+                      continue
+                  for entry in [row, *(row.get('logs') or [])]:
+                      msg = entry.get('message','') if isinstance(entry,dict) else str(entry)
+                      match = re.search(r'sendoff-edition\s+(\{[^{}]+\})',msg or '')
+                      if not match:
+                          continue
+                      event = json.loads(match[1])
+                      if event.get('trigger') != 'cron' or event.get('kind') not in ('ai','fallback') or path != '/blog/'+event['slug']:
+                          continue
+                      published = datetime.fromisoformat(event['published'])
+                      if abs((published-parsedate_to_datetime(item.findtext('pubDate'))).total_seconds()) < 1:
+                          matched[row['id']] = event
+              print('Matching Vercel cron requests:', len(matched), file=report)
+              assert len(matched)==1, 'No unique cron publication matched RSS'
+              event = next(iter(matched.values()))
+              print('Source:', event['kind'], event.get('model') or event.get('reason'), file=report)
               assert all(checks.values())
-              if path == '/blog/asking-for-stories':
-                  raise SystemExit('Published the prewritten reserve article instead of a new AI article')
-              print('::warning::AI origin and automatic trigger require independent verification')
+              if event['kind'] != 'ai' or not event.get('model'):
+                  raise SystemExit('Prewritten fallback published')
           PY

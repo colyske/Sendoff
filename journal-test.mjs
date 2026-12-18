@@ -53,4 +53,27 @@ for(let i=0;i<3;i++){
  titles.push(item.title)
 }
 assert.equal(workedGuide(titles,'2026-12-18'),null)
+const {dailyEdition}=await import('./journal/reserve.mjs')
+const generated=workedGuide([],'2026-12-18')
+let calls=0
+for(const scenario of ['ai','fallback','existing']){
+ global.fetch=async(url,opt)=>{
+  if(url.includes('sendoff_journal'))return Response.json([{title:'Cooking rice',published:scenario==='existing'?new Date().toISOString():null}])
+  if(url.endsWith('models'))return Response.json({data:[{id:'google/gemini-2.5-flash-lite',...rates}]})
+  if(url.endsWith('credits'))return Response.json({tier:'free',balance:4})
+  if(url.endsWith('chat/completions')){
+   calls++
+   return Response.json({choices:[{message:{content:scenario==='ai'?JSON.stringify(generated):'bad'}}]})
+  }
+  assert(url.endsWith('sendoff_daily_edition'))
+  const {draft}=JSON.parse(opt.body)
+  if(scenario==='ai'){
+   assert.equal(draft.method,'gateway')
+   assert.equal(draft.model,'google/gemini-2.5-flash-lite')
+  }else assert.equal(draft,null)
+  return Response.json({kind:scenario})
+ }
+ assert.equal((await dailyEdition('fake')).kind,scenario)
+}
+assert.equal(calls,2)
 console.log('PASS journal content, duplicate guard, pagination, embargo, share, RSS, sitemap, news filtering, cron auth and model cost guard')

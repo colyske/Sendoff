@@ -101,6 +101,18 @@ export function parseGuide(content,fixedTitle){
  return {title,slug,summary,category:'Committee',sections}
 }
 
+export async function dailyEdition(token){
+ const rows=await journalDb('queue')
+ const date=ms=>new Date(ms+10800000).toISOString().slice(0,10)
+ const today=date(Date.now())
+ if(rows.some(r=>r.published&&date(Date.parse(r.published))===today))return {kind:'existing'}
+ const draft=await generate(token,rows.map(r=>r.title)).catch(()=> 'generation-unavailable')
+ const failed=typeof draft==='string'
+ const edition=await journalDb('daily',failed?null:{...draft,method:'gateway'})
+ if(edition.kind==='fallback')edition.reason=failed?draft:'duplicate'
+ return edition
+}
+
 export async function publishAI(token){
  const rows=await journalDb('queue')
  const draft=await generate(token,rows.map(r=>r.title))
