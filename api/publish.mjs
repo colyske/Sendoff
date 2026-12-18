@@ -9,7 +9,7 @@ export default async function handler(req,res){
  if(!manual&&(req.method!=='GET'||!secret||req.headers.authorization!=='Bearer '+secret))return res.status(403).end()
  try{
   const released=await journalDb(true)
-  const reserve=await replenish().catch(error=>{
+  const reserve=await replenish(req.headers['x-vercel-oidc-token']).catch(error=>{
    const reason=/^(Gateway \d+|Format|Similar topic|Review required|Journal unavailable|Missing JSON|No content)$/.test(error.message)?error.message:error.name
    console.warn('Journal refill unavailable',reason)
    return 'skipped: '+reason

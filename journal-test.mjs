@@ -34,4 +34,6 @@ global.fetch=async url=>{
  throw Error('Paid model should not be called')
 }
 assert.equal(await replenish(),'no-free-model')
+delete process.env.VERCEL_OIDC_TOKEN
+assert.equal(await replenish('mock-runtime-token'),'no-free-model')
 console.log('PASS journal content, duplicate guard, pagination, embargo, share, RSS, sitemap, news filtering, cron auth and model cost guard')

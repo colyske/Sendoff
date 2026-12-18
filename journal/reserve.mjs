@@ -12,11 +12,11 @@ function review(d,titles){
  if(keys.size<2||titles.some(t=>{const old=terms(t);return [...keys].filter(w=>old.has(w)).length/Math.min(keys.size,old.size)>=.72}))throw Error('Similar topic')
  return article
 }
-async function replenish(){
+async function replenish(runtimeToken){
  const rows=await journalDb('queue')
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10)
  if(rows.filter(r=>!r.published).length>=30||rows.some(r=>r.generated===today))return 'stocked'
- const token=process.env.AI_GATEWAY_API_KEY||process.env.VERCEL_OIDC_TOKEN
+ const token=process.env.AI_GATEWAY_API_KEY||runtimeToken||process.env.VERCEL_OIDC_TOKEN
  if(!token)return 'no-token'
  const model='nvidia/nemotron-3.5-lightning-free'
  const gateway='https://ai-gateway.vercel.sh/v1/'
