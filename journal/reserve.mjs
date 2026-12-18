@@ -44,11 +44,21 @@ async function generate(runtimeToken,titles){
   const reason=String(err.type||err.code||'unknown')
   return 'gateway-'+response.status+'-'+(/^[a-z_]{2,55}$/.test(reason)?reason:'unknown')
  }
- const content=(await response.json()).choices?.[0]?.message?.content
+ const data=await response.json()
+ const content=data.choices?.[0]?.message?.content
  if(!content)throw Error('No content')
  const json=content.match(/\{[\s\S]*\}/)?.[0]
  if(!json)throw Error('Missing JSON')
- return review(JSON.parse(json),titles)
+ const raw=JSON.parse(json)
+ if(Array.isArray(raw.sections))raw.sections=raw.sections.map(s=>s?.heading&&s?.paragraph?[s.heading,s.paragraph]:s)
+ return {...review(raw,titles),model:data.model||model}
 }
 
+export async function publishAI(token){
+ const rows=await journalDb('queue')
+ const draft=await generate(token,rows.map(r=>r.title))
+ if(typeof draft==='string')return {reason:draft}
+ const slug=await journalDb('ai',{...draft,method:'gateway'})
+ return {slug,model:draft.model}
+}
 export {review,replenish}

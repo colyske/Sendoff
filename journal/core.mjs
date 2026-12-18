@@ -18,7 +18,7 @@ export async function journalDb(publish=false,draft){
  const key=process.env.SENDOFF_KEY?.trim()
  if(!key)throw Error('Storage unavailable')
  const path=publish==='queue'?'sendoff_journal?select=title:article->>title,published,generated:article->>generatedOn&order=position.desc&limit=180':publish==='append'?'rpc/sendoff_append_guide':publish?'rpc/sendoff_publish':'sendoff_journal?select=article,published&published=not.is.null&order=published.desc,position.asc'
- const r=await fetch('https://dwxupaacuirfilcvugao.supabase.co/rest/v1/'+(publish==='release'?'rpc/sendoff_release_generated':path),{
+ const r=await fetch('https://dwxupaacuirfilcvugao.supabase.co/rest/v1/'+(publish==='ai'?'rpc/sendoff_publish_ai':publish==='release'?'rpc/sendoff_release_generated':path),{
   method:publish&&publish!=='queue'?'POST':'GET',headers:{apikey:key,...(key.startsWith('ey')?{Authorization:'Bearer '+key}:{}),'Content-Type':'application/json'},
   body:publish&&publish!=='queue'?JSON.stringify({draft}):undefined,signal:AbortSignal.timeout(6000),cache:'no-store'})
  if(!r.ok)throw Error('Journal unavailable')
