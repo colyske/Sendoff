@@ -22,18 +22,27 @@ jobs:
             echo "::error::Missing VERCEL_LOGS_TOKEN"
             exit 1
           fi
-          ./node_modules/.bin/vercel logs --project prj_pLJurYAlAsnKqJpuy5zhdfC6EvHh --scope colyske --environment production --since "$(date -u +%F)T03:00:00Z" --query /api/publish --expand --json --token "$VERCEL_TOKEN" > "$RUNNER_TEMP/publisher.jsonl"
+          args=(--since "$(date -u +%F)T03:00:00Z" --query /api/publish)
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            curl -fsS --max-time 20 "https://www.sendoff.site/blog-feed.xml?check=$GITHUB_RUN_ID" -o /dev/null
+            sleep 10
+            args=(--since 24h --query / --limit 100)
+          fi
+          ./node_modules/.bin/vercel logs --project prj_pLJurYAlAsnKqJpuy5zhdfC6EvHh --scope colyske --environment production "${args[@]}" --expand --json --token "$VERCEL_TOKEN" > "$RUNNER_TEMP/publisher.jsonl"
       - name: Verify publisher log access without publishing
         if: github.event_name != 'schedule'
         run: |
           python3 - <<'PY'
           import json, os, pathlib
           rows = [json.loads(line) for line in (pathlib.Path(os.environ['RUNNER_TEMP'])/'publisher.jsonl').read_text().splitlines()]
-          count = sum(r.get('requestPath') == '/api/publish' and r.get('environment') == 'production' for r in rows)
+          production = [r for r in rows if r.get('environment') == 'production' and r.get('requestPath')]
+          count = sum(r['requestPath'] == '/api/publish' for r in production)
+          print(f'Production requests: {len(production)}, publisher requests: {count}')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as report:
               print(f'Sendoff production publisher requests read from Vercel: {count}', file=report)
-          if not count:
-              raise SystemExit('No production publisher requests found')
+              print(f'Total production requests read: {len(production)}', file=report)
+          if not production:
+              raise SystemExit('No production requests found')
           PY
       - name: Compare live edition with scheduled publication
         if: always() && github.event_name == 'schedule'
