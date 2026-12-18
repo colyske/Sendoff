@@ -23,6 +23,9 @@ assert.match(render(live,{},parseNews(news)),/Funeral planning &amp; travel/)
 let status=200
 await publish({method:'GET',headers:{}},{setHeader(){},status(n){status=n;return this},end(){}})
 assert.equal(status,403)
+status=200
+await publish({method:'POST',body:{action:'publishToday',key:'x'.repeat(64)},headers:{}},{setHeader(){},status(n){status=n;return this},end(){}})
+assert.equal(status,403)
 process.env.SENDOFF_KEY='fake'
 process.env.VERCEL_OIDC_TOKEN='fake'
 global.fetch=async url=>{
