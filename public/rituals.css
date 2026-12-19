@@ -17,6 +17,8 @@
 .painting{display:block;align-self:stretch;overflow:hidden;align-content:center;text-align:center;background:radial-gradient(ellipse at 44% 42%,#ffffff26,transparent 85%),var(--paper)}
 .vista{width:100%;height:auto;display:block;overflow:visible}
 .ritual .vista{transform:scale(1.18)}
+#way-candle .vista{transform:none}
+#way-candle .painting{background:radial-gradient(ellipse at 50% 65%,#654248,#20274d 68%,#141c3a)}
 .ritual[open] .vista{transform:scale(1.05)}
 .caption{display:grid;gap:6px;font:500 12px/1.35 system-ui;padding:18px 0}
 .caption strong{font:normal clamp(20px,2vw,25px)/1.08 Georgia,serif;letter-spacing:-.025em}

@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto'
 import handler from './api/page.mjs'
 import {buildWays,categorize,preferences,dayKey} from './giving.mjs'
 import {descriptions} from './public/activities.mjs'
+import {art} from './public/vignettes.mjs'
 import {gallery,spotlight} from './public/rituals.mjs'
 delete process.env.SENDOFF_KEY
 global.fetch=async()=>{throw Error('No provider or network in demo tests')}
@@ -13,6 +14,13 @@ async function call(action,data={},expected=200){
  return result
 }
 const before=await call('read')
+for(const gifts of [0,1,2,5,6,19,123,1000]){
+ const c={...before.ways.cards.find(x=>x.id==='candle'),gifts}
+ const svg=art(c)
+ const distant=svg.match(/class="distantLights"[^>]* d="([^"]*)"/)?.[1]||''
+ assert.equal((svg.match(/class="flicker"/g)||[]).length+(distant.match(/M/g)||[]).length,gifts)
+ assert(gallery({...before,ways:{cards:[c]}},'/',true).includes(gifts===1?'1 candle lit':gifts+' candles lit'))
+}
 const sum=q=>q.goals.reduce((n,g)=>n+g.raised,0)
 assert.equal(before.live,false)
 assert.deepEqual(before.ways.cards.map(c=>c.id).sort(),Object.keys(descriptions).sort())

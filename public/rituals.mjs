@@ -9,7 +9,7 @@ const localDate=iso=>new Date(iso+'+03:00').toLocaleString('en-KE',{timeZone:'Af
 function figures(c){
  const units=n=>Math.floor(c.total/n)
  return ({
- candle:c.gifts+' candles lit',garden:c.gifts+' floral gifts',doves:c.count+' doves released',
+ candle:c.gifts===1?'1 candle lit':c.gifts+' candles lit',garden:c.gifts+' floral gifts',doves:c.count+' doves released',
  years:Math.min(c.age,Math.floor(c.age*c.total/c.target))+' of '+c.age+' lanterns lit',
  medical:kes(Math.max(0,c.target-c.total))+' remaining',mosaic:Math.min(100,units(100))+' of 100 tiles',
  route:units(c.unit)+' km sponsored',plates:units(c.unit)+' plates covered',seats:units(c.unit)+' seats covered',

@@ -9,10 +9,56 @@ const palettes={
  candle:['#192140','#ffe3a5'],years:['#423055','#ffe0a3'],garden:['#f8dedb','#762149'],doves:['#c8e6f0','#194966'],tree:['#cde5ca','#184e36'],route:['#fce3b3','#634123'],medical:['#c9edeb','#16504e'],mosaic:['#e9daa9','#644127'],plates:['#fee2c2','#824020'],harambee:['#e5d7fa','#5c3880'],match:['#d9e8ff','#33437b'],letters:['#ffe3df','#8b394b'],songs:['#362844','#ffd89b'],chain:['#fee8a7','#664320'],circles:['#dbeade','#2b5044'],seats:['#ccdfea','#38486b'],steps:['#304b40','#ffecbd'],expenses:['#e2e9d4','#365743']}
 export const tone=id=>`--paper:${palettes[id][0]};--ink:${palettes[id][1]}`
 const stars=repeat(27,i=>dot((i*71+3)%240,(i*i*37+12)%105,i%3*.55+.7,'#ffefa496'))
+let vigilNumber=0
+function vigil(n){
+ const key='vigil'+(++vigilNumber)
+ const fill=name=>`url(#${key}${name})`
+ const pillar=(x,y,size,i)=>`<g transform="translate(${x} ${y}) scale(${size})">
+ <ellipse cy="38" rx="22" ry="4" fill="#090c24" opacity=".6"/>
+ <ellipse cy="36" rx="17" ry="3" fill="#c59358"/>
+ <rect x="-13" width="26" height="36" rx="3" fill="${fill('wax')}"/>
+ <path fill="#fff9e1" d="M-12 0H12V8Q9 11 8 7V4Q5 3 4 7V15Q2 19 0 15V8Q-1 4-5 6Q-10 9-12 4Z"/>
+ <ellipse rx="13" ry="3.6" fill="#ffdf98"/><ellipse rx="8" ry="2" fill="#f2ad58"/>
+ <path d="M0 0Q1-4-1-7" stroke="#54343a" stroke-width="1.6"/>
+ ${n?`<g class="flicker" style="animation-delay:-${i*.39}s">
+ ${dot(0,-12,40,fill('halo'))}
+ <path fill="#ffab35" d="M0-3C-14-6-3-19 2-29C2-17 16-7 0-3"/>
+ <path fill="#fffce5" d="M0-3Q-8-5 0-19Q9-5 0-3"/></g>`:''}</g>`
+ let scene=`<defs>
+ <linearGradient id="${key}wax"><stop stop-color="#d78d4f"/><stop offset=".18" stop-color="#ffe8ae"/><stop offset=".38" stop-color="#fffce8"/><stop offset=".77" stop-color="#ffe3ac"/><stop offset="1" stop-color="#c28449"/></linearGradient>
+ <radialGradient id="${key}halo"><stop stop-color="#ffdb73" stop-opacity=".92"/><stop offset=".36" stop-color="#ffab32" stop-opacity=".42"/><stop offset="1" stop-color="#f59959" stop-opacity="0"/></radialGradient>
+ </defs>`+stars+`<path transform="translate(31 -8)" fill="#ffedbf" d="M195 10a14 14 0 1 1-17 21A16 16 0 1 0 195 10Z"/>`
+ scene+=repeat(2,i=>`<g transform="translate(${i?236:4} 119) scale(${i?-1:1} 1)">
+ <path d="M0 0Q36-2 64-32" stroke="#dfbc83" fill="none" stroke-width="2"/>
+ ${repeat(5,j=>`<g transform="translate(${8+j*11} ${-j*j*1.3-2}) rotate(${j%2?112:10}) scale(.72)" style="color:${j%2?'#709484':'#aabfa3'}">${leaf}</g>`)}
+ ${petals(29,-9,'#fff5d5',.48)}${petals(45,-21,'#ffcd89',.29)}</g>`)
+ if(n<=5){
+  const count=n||1
+  return scene+repeat(count,i=>{
+   const dx=i-(count-1)/2,s=1.46-Math.abs(dx)*.27
+   return pillar(120+dx*(count<=3?54:41),115-38*s,s,i)
+  })
+ }
+ // Keep large vigils compact with one wax path and one flame path for the distant lights.
+ const front=Math.min(5,Math.floor(n/2)),back=n-front
+ const cols=Math.min(back,Math.ceil(Math.sqrt(back*5))),rows=Math.ceil(back/cols)
+ const unit=Math.min(23,180/cols,40/rows)
+ let wax='',flames=''
+ for(let i=0;i<back;i++){
+  const row=Math.floor(i/cols),width=Math.min(cols,back-row*cols)
+  const x=120+(i%cols-(width-1)/2)*Math.min(178/cols,unit*1.5),y=46-(rows-row-1)*unit
+  const point=(a,b)=>`${(x+a*unit).toFixed(2)} ${(y+b*unit).toFixed(2)}`
+  wax+='M'+point(-.2,0)+'L'+point(.2,0)+' '+point(.2,.44)+' '+point(-.2,.44)+'Z'
+  flames+='M'+point(0,-.04)+'Q'+point(-.32,-.08)+' '+point(0,-.46)+'Q'+point(.32,-.08)+' '+point(0,-.04)+'Z'
+ }
+ return scene+`<path fill="#edb675" d="${wax}"/><path class="distantLights" fill="#fff3be" d="${flames}"/>`+
+ repeat(front,i=>pillar(120+(i-(front-1)/2)*34,84,1-Math.abs(i-(front-1)/2)*.08,i))
+}
 export function art(c,photo){
  const {id,total,target,count}=c,f=Math.min(1,total/target)
  let body=''
- if(id==='candle'||id==='years'){
+ if(id==='candle')body=vigil(c.gifts)
+ else if(id==='years'){
   body=stars+dot(189,25,17,'#ffe9b5')+dot(182,21,16,palettes[id][0])
   body+=repeat(9,i=>light(8+i*28,80+Math.sin(i)*9,.6,i))
   body+=light(66,74,1.25,2)+light(174,72,1.3,3)+light(119,55,1.9,0)
