@@ -5,8 +5,13 @@ const auth=async(operation,data={})=>{
  return x
 }
 const email='<label>Email<input type=email name=email required autocomplete=username></label>'
-const password=fresh=>`<label>${fresh?'New password':'Password'}<input name=password type=password required minlength=${fresh?15:14} maxlength=128 autocomplete="${fresh?'new':'current'}-password"></label>${fresh?'<small>Use at least 15 characters.</small><label>Repeat password<input type=password name=repeat autocomplete=new-password required></label>':''}`
-const confirmField='<label>Owner password<input name=ownerPassword type=password autocomplete=current-password required maxlength=128></label>'
+let fieldNumber=0
+function passwordField(label,name,fresh=false){
+ const id='owner-pw-'+(++fieldNumber)
+ return `<div class="passwordField"><label for="${id}">${label}</label><div><input id="${id}" name="${name}" type=password required minlength=${fresh?15:14} maxlength=128 autocomplete="${fresh?'new':'current'}-password" autocapitalize=none spellcheck=false><button type=button class="revealPassword" aria-controls="${id}" aria-label="Show ${label.toLowerCase()}">Show</button></div></div>`
+}
+const password=fresh=>passwordField(fresh?'New password':'Password','password',fresh)+(fresh?'<small>Use at least 15 characters.</small>'+passwordField('Repeat password','repeat',true):'')
+const confirmField=()=>passwordField('Owner password','ownerPassword')
 const button=(id,t)=>`<button type=button class=line data-security="${id}">${t}</button>`
 const form=(op,body,label)=>`<form data-security="${op}">${body}<button class=solid>${label}</button></form>`
 function screen(title,body){
@@ -34,8 +39,8 @@ async function settings(){
  if(s.setup&&!s.session)return screen('Set up secure sign-in','<p>Use your email and password on any device. You’ll receive ten backup codes.</p>'+button('begin','Start setup')+button('dashboard','Back to dashboard'))
  if(!s.session)return signIn()
  screen('Account security',`<p>${s.remaining} backup codes left · ${s.passkeys} ${s.passkeys===1?'passkey':'passkeys'}</p><p>Confirm changes with your password. Once you add a passkey, you’ll also need it for security changes, withdrawals and changing your M-Pesa number. Keep your backup codes safe.</p>`+
- form('register',confirmField,'Add a passkey')+'<p>Use your fingerprint, face recognition or device screen lock.</p>'+
- form('codes',confirmField,'Replace all backup codes')+form('revoke',confirmField,'Sign out other devices and remove all passkeys')+button('dashboard','Back to dashboard'))
+ form('register',confirmField(),'Add a passkey')+'<p>Use your fingerprint, face recognition or device screen lock.</p>'+
+ form('codes',confirmField(),'Replace all backup codes')+form('revoke',confirmField(),'Sign out other devices and remove all passkeys')+button('dashboard','Back to dashboard'))
 }
 async function proof(purpose){
  const {options}=await auth('stepStart',{purpose})
@@ -85,6 +90,15 @@ async function run(el,data){
 }
 export function init(){
  document.addEventListener('click',e=>{
+  const toggle=e.target.closest('button.revealPassword')
+  if(toggle){
+   const input=toggle.previousElementSibling
+   const visible=input.type==='password'
+   input.type=visible?'text':'password'
+   toggle.textContent=visible?'Hide':'Show'
+   toggle.setAttribute('aria-label',toggle.textContent+' '+input.labels[0].textContent.toLowerCase())
+   return
+  }
   const b=e.target.closest('button[data-security]')
   if(b){e.stopImmediatePropagation();run(b,{})}
  },true)
@@ -101,9 +115,9 @@ export const logout=()=>auth('logout')
 export async function confirmOwner(purpose){
  const ownerPassword=await new Promise((resolve,reject)=>{
   const d=document.createElement('dialog')
-  d.innerHTML='<h2>Confirm it’s you</h2><form>'+confirmField+'<button class=solid>Confirm</button><button type=button>Cancel</button></form>'
+  d.innerHTML='<h2>Confirm it’s you</h2><form>'+confirmField()+'<button class=solid>Confirm</button><button type=button>Cancel</button></form>'
   document.body.append(d)
-  d.querySelector('[type=button]').onclick=()=>d.close()
+  d.querySelector('form > [type=button]').onclick=()=>d.close()
   d.onsubmit=e=>{e.preventDefault();e.stopPropagation();resolve(d.querySelector('input').value);d.close()}
   d.onclose=()=>{d.remove();reject(Error('Cancelled.'))}
   d.showModal()
