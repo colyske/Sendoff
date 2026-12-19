@@ -1,3 +1,4 @@
+import {passwordField} from './password-field.mjs'
 const auth=async(operation,data={})=>{
  const response=await fetch('/api/page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,action:'ownerAuth',operation,key:sessionStorage.sendoffOwner})})
  const x=await response.json()
@@ -5,11 +6,6 @@ const auth=async(operation,data={})=>{
  return x
 }
 const email='<label>Email<input type=email name=email required autocomplete=username></label>'
-let fieldNumber=0
-function passwordField(label,name,fresh=false){
- const id='owner-pw-'+(++fieldNumber)
- return `<div class="passwordField"><label for="${id}">${label}</label><div><input id="${id}" name="${name}" type=password required minlength=${fresh?15:14} maxlength=128 autocomplete="${fresh?'new':'current'}-password" autocapitalize=none spellcheck=false><button type=button class="revealPassword" aria-controls="${id}" aria-label="Show ${label.toLowerCase()}">Show</button></div></div>`
-}
 const password=fresh=>passwordField(fresh?'New password':'Password','password',fresh)+(fresh?'<small>Use at least 15 characters.</small>'+passwordField('Repeat password','repeat',true):'')
 const confirmField=()=>passwordField('Owner password','ownerPassword')
 const button=(id,t)=>`<button type=button class=line data-security="${id}">${t}</button>`
@@ -90,15 +86,6 @@ async function run(el,data){
 }
 export function init(){
  document.addEventListener('click',e=>{
-  const toggle=e.target.closest('button.revealPassword')
-  if(toggle){
-   const input=toggle.previousElementSibling
-   const visible=input.type==='password'
-   input.type=visible?'text':'password'
-   toggle.textContent=visible?'Hide':'Show'
-   toggle.setAttribute('aria-label',toggle.textContent+' '+input.labels[0].textContent.toLowerCase())
-   return
-  }
   const b=e.target.closest('button[data-security]')
   if(b){e.stopImmediatePropagation();run(b,{})}
  },true)

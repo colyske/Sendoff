@@ -1,3 +1,4 @@
+import {passwordField} from './password-field.mjs'
 import {spotlight,gallery,managerTools,titleFor,shareWay} from './rituals.mjs'
 import {art,tone} from './vignettes.mjs'
 import {maxTransfer as transfer,b2cFee as fee,standard,validRates} from './tariff.mjs'
@@ -155,7 +156,7 @@ function releasePanel(){
 }
 function setup(){
  if(label)return location.assign(base+'/#create')
- modal('Create a memorial',`<div class=welcomeCreate>${doves}<small>For someone you love</small><h3>Start with their name.</h3></div><p class=fine>Come back in this tab to continue. We only remember memorial details and amounts.</p>`+form('create',input('name','Full name of the deceased','','text','required maxlength=90 placeholder="e.g. Grace Wanjiku"')+input('picture','Portrait (optional)','','file','accept="image/jpeg,image/png,image/webp"')+input('address','Name for the memorial link','','text','pattern="[a-z0-9\\-]{3,63}" required placeholder="gracewanjiku"')+'<div id=addressHelp class=fine>Choose a short name for your link.</div><details><summary>Pledge deadline, burial time & fund details</summary>'+input('years','Life dates','','text','placeholder="1950 – 2026"')+input('location','Town or county')+input('deadline','Pledge deadline in Kenya (optional)','','datetime-local','max="'+draftLimit()+'"')+'<p class=fine>Defaults to 24 hours before burial. You can extend it past burial, up to 90 days from publication.</p>'+input('burialAt','Burial date and time in Kenya (optional)','','datetime-local')+amount('target','Funeral fund target (KSh)',250000,false)+'</details><div class=medicalSetup>'+amount('medicalTarget','Medical bills target (KSh, optional)',0,false)+'<p class=fine>Enter an amount to raise money for hospital bills separately. Leave blank to skip.</p></div>'+treasurerFields()+milestoneFields(5000)+input('password','Website Manager password','','password','required minlength=12 maxlength=128 autocomplete=new-password')+'<p class=fine>Use at least 12 characters. Keep your link name and password safe. Password recovery is not available.</p><p class=fine>By creating a draft, you agree to our '+legal+'.</p>','Create draft'))
+ modal('Create a memorial',`<div class=welcomeCreate>${doves}<small>For someone you love</small><h3>Start with their name.</h3></div><p class=fine>Come back in this tab to continue. We only remember memorial details and amounts.</p>`+form('create',input('name','Full name of the deceased','','text','required maxlength=90 placeholder="e.g. Grace Wanjiku"')+input('picture','Portrait (optional)','','file','accept="image/jpeg,image/png,image/webp"')+input('address','Name for the memorial link','','text','pattern="[a-z0-9\\-]{3,63}" required placeholder="gracewanjiku"')+'<div id=addressHelp class=fine>Choose a short name for your link.</div><details><summary>Pledge deadline, burial time & fund details</summary>'+input('years','Life dates','','text','placeholder="1950 – 2026"')+input('location','Town or county')+input('deadline','Pledge deadline in Kenya (optional)','','datetime-local','max="'+draftLimit()+'"')+'<p class=fine>Defaults to 24 hours before burial. You can extend it past burial, up to 90 days from publication.</p>'+input('burialAt','Burial date and time in Kenya (optional)','','datetime-local')+amount('target','Funeral fund target (KSh)',250000,false)+'</details><div class=medicalSetup>'+amount('medicalTarget','Medical bills target (KSh, optional)',0,false)+'<p class=fine>Enter an amount to raise money for hospital bills separately. Leave blank to skip.</p></div>'+treasurerFields()+milestoneFields(5000)+passwordField('Website Manager password','password',true,'minlength=12 maxlength=128')+'<p class=fine>Use at least 12 characters. Keep your link name and password safe. Password recovery is not available.</p><p class=fine>By creating a draft, you agree to our '+legal+'.</p>','Create draft'))
  const f=$('#create'),saved=savedDraft()
  api('rates').then(({bands})=>{if(validRates(bands)&&f.isConnected){activeBands=bands;f.querySelector('.milestone').outerHTML=milestoneFields(number(f.elements.milestone.value))}}).catch(()=>{if(f.isConnected)f.querySelector('.estimate').textContent='Current fees unavailable. Please check again later.'})
  for(const k of draftFields)if(typeof saved[k]==='string')f.elements[k].value=saved[k]
@@ -166,7 +167,7 @@ function setup(){
 }
 function account(){
  if(label)return location.assign(base+'/m/'+slug+'#manager')
- modal('Website Manager',form('login',input('address','Link name or subdomain',location.pathname==='/'?'':slug,'text','required placeholder="gracewanjiku" autocomplete=username')+input('password','Password','','password','required autocomplete=current-password'),'Sign in'))
+ modal('Website Manager',form('login',input('address','Link name or subdomain',location.pathname==='/'?'':slug,'text','required placeholder="gracewanjiku" autocomplete=username')+passwordField('Password','password',false,''),'Sign in'))
 }
 const amount=(k,l,v,required=true)=>input(k,l,v?Number(v).toLocaleString('en-KE'):'','text',`inputmode=numeric data-money ${required?'required':''} placeholder="0"`)
 const number=x=>Number(String(x).replaceAll(',',''))
@@ -912,7 +913,7 @@ async function act(a){
  }
  if(cmd==='lastDay'){const field=$('#deadline input');field.value=field.max;return}
  if(cmd==='clearDate'){$('#deadline input').value='';return}
- if(cmd==='changeTreasurer')return modal('Approve treasurer',form('treasurer',treasurerFields(p.contact)+input('password','Confirm manager password','','password','required autocomplete=current-password')+btn('close','Cancel','line'),'Check and save'))
+ if(cmd==='changeTreasurer')return modal('Approve treasurer',form('treasurer',treasurerFields(p.contact)+passwordField('Confirm manager password','password',false,'')+btn('close','Cancel','line'),'Check and save'))
  if(cmd==='event')return editEvent(id)
  if(cmd==='removeEvent')return modal('Remove gathering?',`<p>Previous contributions remain in the ledger.</p>${btn('close','Cancel')}${btn('deleteEvent:'+id,'Remove gathering','solid')}`)
  if(cmd==='deleteEvent'){await api('removeEvent',{id});dialog.close();return load()}
