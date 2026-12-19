@@ -26,6 +26,10 @@ const server=createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store')
  if(!/^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host)){res.writeHead(403);return res.end()}
  const url=new URL(req.url,'http://localhost')
+ if(['/rituals.css','/activities.mjs','/vignettes.mjs','/rituals.mjs'].includes(url.pathname)){
+ res.setHeader('Content-Type',url.pathname.endsWith('.css')?'text/css':'text/javascript')
+ return res.end(readFileSync('public'+url.pathname))
+ }
  if(['/journal.css','/sunset.jpg','/sendoff-logo.webp','/robots.txt'].includes(url.pathname)){
  res.setHeader('Content-Type',{'/journal.css':'text/css','/sunset.jpg':'image/jpeg','/sendoff-logo.webp':'image/webp','/robots.txt':'text/plain'}[url.pathname])
  return res.end(readFileSync('public'+url.pathname))

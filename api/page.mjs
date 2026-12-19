@@ -1,4 +1,15 @@
 import {standard,validRates,b2cFee,maxTransfer} from '../public/tariff.mjs'
+import {buildWays,categorize,preferences,showcase,dayKey} from '../giving.mjs'
+const demoDays=new Map()
+async function showcaseEvents(item,ticket){
+ const today=dayKey()
+ if(process.env.SENDOFF_KEY)return financeDb('rpc/sendoff_showcase',{today,ticket,item})
+ for(const key of demoDays.keys())if(key!==today)demoDays.delete(key)
+ if(!demoDays.has(today))demoDays.set(today,new Map())
+ const events=demoDays.get(today)
+ if(item&&!events.has(ticket))events.set(ticket,{...item,id:ticket,confirmed:now()})
+ return [...events.values()]
+}
 import {randomUUID as id,createHash,scrypt} from 'node:crypto'
 const derive=(password,salt)=>new Promise((resolve,reject)=>{
  check(typeof password==='string'&&password.trim().length>=12&&password.length<=128,'Use 12–128 characters for the manager password',400)
@@ -612,6 +623,10 @@ async function reconcile(slug,row,trigger=true){
  if(event.verified){
  check(!paymentRows(q).some(x=>x.event===event.eventId))
  Object.assign(r,{status:'Confirmed',payment:'Confirmed',event:event.eventId,confirmed:now()})
+ if(r.memory&&r.way&&q.tributes.length<500){
+  q.tributes.push({id:id(),author:r.publicName,text:r.memory,state:'Pending',way:r.way})
+  delete r.memory
+ }
  if(r.years){
  q.preserveUntil=monthsAfter(Math.max(Date.parse(lifetime(q).end),Date.now()),12*r.years)
  payment=r.payment
@@ -809,7 +824,8 @@ export default async function handler(req,res){
  setSession(token);return res.json({})
  }
  const example=slug==='daniel'
- if(example)check(a==='read','This fictional example is read-only',403)
+ if(example)check(['read','demoGift'].includes(a),'This fictional example is read-only',403)
+ if(a==='demoGift')check(example)
  const stored=example?{payload:demo()}:await db(slug)
 
  const {payload:p,revision}=stored||{}
@@ -917,6 +933,33 @@ export default async function handler(req,res){
  for(const [id,name,unit,unitName,target,description,amount] of [['mile','Nairobi to Kisumu',100,'kilometre',35000,'Sponsor a kilometre of the journey home. Invite a friend to cover the next stretch.',12800],['years','A light for every year',250,'year',19500,'Choose a year you spent together. Help light 78 candles for Jasper’s 78 years.',6250]]){p.goals.push({id,name,unit,unitName,target,description});p.ledger.push({id:id+'-gift',goal:id,amount,publicName:'Family friends',status:'Confirmed',event:'sample-'+id})}
  for(const g of [{id:'flowers',name:'Flowers of remembrance',target:15000,unit:1500,unitName:'bouquet',description:'Help the family arrange flowers for the service.'},{id:'bus',name:'Bring the family home',target:40000,unit:1000,unitName:'seat',description:'Sponsor a bus seat from Nairobi to Kisumu.'},{id:'circle',name:'Friends of Dunga',target:50000,unit:500,unitName:'friend',description:'100 friends giving KSh 500 each can cover the family’s travel costs.'},{id:'meal',name:'Share a meal',unitName:'meal',target:30000,unit:300,description:'Sponsor lunch for guests coming to the service.'}])if(!p.goals.some(x=>x.id===g.id))p.goals.push(g)
  }
+ if(example){
+  showcase(p)
+  const songs=p.ledger.filter(r=>r.song)
+  const simulated=await showcaseEvents().catch(()=>null)
+  check(Array.isArray(simulated),'Sample activity is unavailable. Try again soon.',503)
+  for(const r of simulated){
+   const track=songs[r.track]
+   if(track)Object.assign(r,{song:track.song,artist:track.artist})
+   else if(r.track===-1)Object.assign(r,{song:'Guest request',artist:'Demo playlist'})
+   p.ledger.push({...r,event:'demo-'+r.id,status:'Confirmed',publicName:'Demo guest'})
+  }
+  if(a==='demoGift'){
+   check(b.day===dayKey()&&uuidPattern.test(b.request)&&p.goals.some(g=>g.id===b.goal),'Refresh the sample and try again.',409)
+   const gift={goal:b.goal,amount:money(b.amount)}
+   check(gift.amount<=250000,'Choose up to KSh 250,000',400)
+   if(b.way)categorize(p,b,gift)
+   else if(b.song){
+    check(b.goal==='fund')
+    gift.track=songs.findIndex(r=>r.song===b.song&&r.artist===b.artist)
+   }else if(b.gathering){
+    const event=p.events.find(e=>e.id===b.gathering&&e.goal===b.goal)
+    check(event);gift.gathering=event.title
+   }
+   await showcaseEvents(gift,b.request)
+   return res.json({simulated:true,day:dayKey(),track:gift.track})
+  }
+ }
  const deadline=effective(p), closed=!!deadline&&Date.now()>=Date.parse(deadline+'+03:00')
  if(a==='give'&&b.pay===false)check(!closed,'New pledges have closed.',409)
  const requests=p.ledger.filter(r=>r.song&&r.event&&r.status==='Confirmed').reverse()
@@ -935,7 +978,11 @@ export default async function handler(req,res){
  for(const g of totals)g.pledged=p.ledger.filter(r=>r.goal===g.id&&r.status==='Pledged').reduce((s,r)=>s+r.amount,0)
  if(a==='read'){
  check(p.published&&!life?.private,'This memorial is private',404)
- const out={example,archived:!p.production&&!example,name:p.name,goals:giving?totals:[],tributes:visible?p.tributes.filter(t=>['Featured','Approved'].includes(t.state)):null}
+ const out={example,archived:!p.production&&!example,name:p.name,goals:giving?totals:[],tributes:visible?p.tributes.filter(t=>!t.private&&['Featured','Approved'].includes(t.state)):null}
+ if(giving||p.ledger.some(r=>r.way&&r.event)){
+  out.ways=buildWays(p)
+  if(!giving)out.ways={date:out.ways.date,cards:out.ways.cards.filter(c=>['candle','garden','tree','doves','mosaic'].includes(c.id)&&c.total).map(({id,count,total,target,colors})=>({id,count,total,target,colors}))}
+ }
  out.events=p.events||[]
  if(!p.hidden.includes('burial'))out.burialAt=p.burialAt
  out.live=!!(giving&&enabled(p))
@@ -951,7 +998,7 @@ export default async function handler(req,res){
  const list=p.ledger.filter(r=>r.publicName&&(r.status==='Pledged'||(r.event&&r.status==='Confirmed'))).reverse()
  const offset=Number.isSafeInteger(b.offset)&&b.offset>=0?b.offset:0
  out.contributionCount=list.length
- out.contributions=list.slice(offset,offset+12).map(r=>({name:r.publicName,amount:r.amount,goal:r.goal,status:r.status,ticket:r.status==='Pledged'?r.ticket:undefined}))
+ out.contributions=list.slice(offset,offset+12).map(r=>({name:r.publicName,amount:r.amount,goal:r.goal,status:r.status,way:r.way,label:r.label,ticket:r.status==='Pledged'?r.ticket:undefined}))
  }else out.contributions=[]
 
  for(const k of ['years','location','story','service','burial','directions','programme','updates','stream','photo'])if(!p.hidden.includes(k))out[k]=p[k]
@@ -961,6 +1008,7 @@ export default async function handler(req,res){
  if(a==='manage'){
  check(manager||legacy)
  const {auth,session,team,chair,treasurer,ledger,transfers,pilot,automatic,renewals,referral,...view}=p
+ view.ways=buildWays(p)
  return res.json({...view,life,pledgeLimit:pledgeLimit(p),plans:(await policy()).payload.plans||defaultPlans,receipts:renewals?.map(({amount,years,at,payment})=>({amount,years,at,payment})),bands:(await walletSettings()).bands,songs:playlist(),requests:requests.map(({id,song,hiddenSong,dedication})=>({id,song,hiddenSong,dedication})),availableMinor:balance(p),busy:p.transfers?.some(heldTransfer)||false,transferCount:p.transfers?.length||0,automatic:authorized(p),role,archived:!!legacy,effective:deadline,goals:totals})
  }
  if(a==='releaseBalance'){
@@ -977,7 +1025,7 @@ export default async function handler(req,res){
  let result={}
  if(a==='tribute'){
  check(visible&&p.tributes.length<500)
- p.tributes.push({id:id(),author:str(b.author,60,true),text:str(b.text,900,true),state:'Pending'})
+ p.tributes.push({id:id(),author:str(b.author,60,true),text:str(b.text,900,true),letter:!!b.letter,private:b.letter===true&&b.private===true,state:'Pending'})
  }else if(a==='fulfil'){
  check(giving&&enabled(p),'M-Pesa unavailable',409)
  const row=p.ledger.find(r=>r.ticket&&r.ticket===b.ticket&&r.status==='Pledged')
@@ -989,6 +1037,11 @@ export default async function handler(req,res){
  check(b.pay===false||(b.pay===true&&enabled(p)),'M-Pesa unavailable',409)
  const row={id:id(),merchant:id(),at:now(),recipient:p.recipient,goal:b.goal,amount:money(b.amount),note:str(b.note||'',60),status:'Pledged'}
  row.publicName=b.hide===true?'Anonymous':str(b.donor,60,true)
+ if(b.way){
+  check(b.pay===true&&!b.song&&!b.gathering)
+  categorize(p,b,row)
+  if(b.message&&visible)row.memory=str(b.message,180)
+ }
  if(b.song!==undefined){check(b.goal===p.goals[0].id&&b.pay===true,'Song bids require M-Pesa payment.',400);row.song=str(b.song,90,true);row.artist=str(b.artist,80,true);row.dedication=str(b.dedication||'',120)}
  if(b.gathering){
  const gathering=p.events?.find(e=>e.id===b.gathering&&e.goal===b.goal)
@@ -1003,6 +1056,7 @@ export default async function handler(req,res){
  }else{
  check(manager)
  const what={songVisibility:'Updated song visibility',milestone:'Changed payout milestone to KSh '+b.milestone,save:'Edited memorial',deadline:'Changed pledge deadline',publish:'Published memorial',unpublish:'Unpublished memorial',moderate:'Tribute · '+b.state,treasurer:'Changed treasurer',toggle:'Changed fundraising status',goal:'Saved funding goal',event:'Saved gathering',removeEvent:'Removed gathering',logistics:'Updated programme and notices',addMember:'Granted committee access',revoke:'Revoked committee access'}
+ what.ways='Updated giving activities'
  ;(p.activity??=[]).unshift({actor:role,role,action:what[a],at:now()})
  p.activity.length=Math.min(200,p.activity.length)
  switch(a){
@@ -1025,6 +1079,7 @@ export default async function handler(req,res){
  if(!await enableTreasurer(p,b))return res.json({fallback:true})
  for(const r of p.ledger)if(r.status==='Pledged')r.recipient=p.recipient
  break
+ case 'ways':p.givingOptions=preferences(b);break
  case 'event':addEvent(p,b);break
  case 'removeEvent':p.events=(p.events||[]).filter(e=>e.id!==b.id);break
  case 'goal':{
@@ -1047,7 +1102,11 @@ export default async function handler(req,res){
  check(!life?.private,'This memorial has retired',409)
  p.firstPublished??=now()
  p.published=true;break
- case 'moderate':check(['Featured','Approved','Hidden'].includes(b.state));p.tributes.find(t=>t.id===b.id).state=b.state;break
+ case 'moderate':{
+ const t=p.tributes.find(t=>t.id===b.id)
+ check(t&&['Featured','Approved','Hidden'].includes(b.state)&&(!t.private||b.state==='Hidden'))
+ t.state=b.state;break
+ }
  default:check(false)
  }
  }

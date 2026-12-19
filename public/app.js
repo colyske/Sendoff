@@ -1,3 +1,5 @@
+import {spotlight,gallery,managerTools,titleFor,shareWay} from './rituals.mjs'
+import {art,tone} from './vignettes.mjs'
 import {maxTransfer as transfer,b2cFee as fee,standard,validRates} from './tariff.mjs'
 let activeBands=standard
 const currentBands=()=>p?.bands||activeBands
@@ -203,7 +205,7 @@ function songbook(q,edit=false){
  const total=q.songTotal??songs.reduce((n,s)=>n+s.amount,0)
  const list=paged('playlist',songs,s=>{
  const i=songs.indexOf(s)
- return `<div class=track><i>${String(i+1).padStart(2,'0')}</i><div><b>${esc(s.title)}</b><div class=fine>${esc(s.artist)} · ${s.bids} bid${s.bids===1?'':'s'}</div>${s.dedication?`<details><summary>Dedication</summary><p>“${esc(s.dedication)}” — ${esc(s.by)}</p></details>`:''}</div><strong>${cash(s.amount)}</strong>${can?btn('bid:'+i,'+ Bid','line'):''}</div>`
+ return `<div class=track><i>${String(i+1).padStart(2,'0')}</i><div><b>${esc(s.title)}</b><div class=fine>${esc(s.artist)} · ${s.bids} bid${s.bids===1?'':'s'}</div>${s.dedication?`<details><summary>Dedication</summary><p>“${esc(s.dedication)}” — ${esc(s.by)}</p></details>`:''}${can?shareWay(q,link,'songs',songKey(s),s.title):''}</div><strong>${cash(s.amount)}</strong>${can?btn('bid:'+i,'+ Bid','line'):''}</div>`
  },5)
  const review=edit&&q.requests?.length?'<details><summary>Review dedications</summary>'+paged('dedications',q.requests,r=>'<p>'+esc(r.song)+' · '+esc(r.dedication)+'</p>'+btn('hideSong:'+r.id+':'+(r.hiddenSong?'show':'hide'),r.hiddenSong?'Restore':'Hide entry','line'))+'</details>':''
  return `<article class=songbook id=playlist><div class=deck><i aria-hidden=true></i><div><small>♫ &nbsp; Playlist · ${songs.length} songs</small><h2>Songs we remember</h2></div></div><div class=mix><b>${cash(total)} raised</b>${can?btn('bid','＋ Request song','solid'):!edit&&!preview?'<p class=fine>Song bids need active M-Pesa collections.</p>':''}</div>${list}${review}<p class=footnote>Choose a song or back a favourite. Paid bids move songs up the list and help the funeral fund.</p></article>`
@@ -216,7 +218,7 @@ function bid(index){
 }
 function trial(id,e){
  const g=p.goals.find(x=>x.id===id)
- if(p.example&&g)modal(esc(e?.title||g.name),form('tryGoal',input('goal','',g.id,'hidden')+progress(g)+amount('amount','Contribution (KSh)',g.unit||500),'Demo · Contribute'))
+ if(p.example&&g)modal(esc(e?.title||g.name),form('tryGoal',input('goal','',g.id,'hidden')+input('gathering','',e?.id||'','hidden')+progress(g)+amount('amount','Contribution (KSh)',g.unit||500),'Demo · Contribute'))
 }
 function goal(g,edit=false){
  return `<article><small>${g.medical?'Medical fund':g.legacy?'Legacy gift':'Funeral fund'}</small><h3>${esc(g.name)}</h3><p>${esc(g.description)}</p>${units(g)}${progress(g)}${edit?btn('editGoal:'+g.id,'Edit goal','line'):p.example?btn('trial:'+g.id,'Try a contribution →','solid'):preview||p.archived||(!p.live&&pledgeClosed())?'':btn('give:'+g.id,p.live?'Pay with M-Pesa':'Make a pledge','solid')}</article>`
@@ -225,7 +227,7 @@ function goal(g,edit=false){
 function payments(q){
  const rows=q.contributions||[]
  if(!rows.length)return ''
- return `<article class=community id=supportList><small>Community support</small><h3>Contributions & pledges</h3>${rows.map(r=>`<div class=payment><div>${esc(r.name)}<div class=fine>${esc(q.goals.find(g=>g.id===r.goal)?.name)}</div>${q.live&&r.ticket&&localStorage[pledgeKey(r.ticket)]?btn('fulfil:'+r.ticket,'Pay pledge','line'):''}</div><div class=paymentAmount><b>${cash(r.amount)}</b><div class="${r.status}">${r.status==='Confirmed'?'✓ Confirmed':'Pledged'}</div></div></div>`).join('')}${pageControls('payments',q.contributionCount)}</article>`
+ return `<article class=community id=supportList><small>Community support</small><h3>Contributions & pledges</h3>${rows.map(r=>`<div class=payment><div>${esc(r.name)}<div class=fine>${esc(q.goals.find(g=>g.id===r.goal)?.name)}${r.way?' · '+esc(titleFor(r.way))+' · '+esc(r.label):''}</div>${q.live&&r.ticket&&localStorage[pledgeKey(r.ticket)]?btn('fulfil:'+r.ticket,'Pay pledge','line'):''}</div><div class=paymentAmount><b>${cash(r.amount)}</b><div class="${r.status}">${r.status==='Confirmed'?'✓ Confirmed':'Pledged'}</div></div></div>`).join('')}${pageControls('payments',q.contributionCount)}</article>`
 }
 function progress(g){
  const paid=g.raised,pledged=g.pledged||0,scale=Math.max(g.target,paid+pledged)
@@ -275,6 +277,13 @@ async function checkPayment(ref,request){
  return true
  }
  dialog.close();await load()
+ if(payment==='Confirmed'){
+ const f=button.retryForm.form,w=f.elements.way?.value
+ if(w||f.elements.song){
+ const id=w||'songs',i=id==='circles'?Number(f.elements.choice.value):id==='songs'?p.songs.findIndex(s=>s.title===f.elements.song.value&&s.artist===f.elements.artist.value):null
+ modal('Thank you',giftPic(wayById(id))+'<p>M-Pesa confirmed your contribution.</p>'+shareWay(p,link,id,i,id==='chain'?'I joined the 100 bob chain. Please join me and invite three friends.':undefined)+btn('close','Done','solid'))
+ }
+ }
  notice(payment==='Confirmed'?'Payment confirmed. Thank you.':payment==='Failed'?'Payment failed or cancelled':'Pending review. Do not pay again.')
  return true
 }
@@ -321,16 +330,19 @@ function countdown(q){
 }
 
 function giveSection(q){
- const active=!preview&&!q.archived&&(q.example||q.live||!pledgeClosed())
+ const ready=!preview&&!q.archived&&(q.live||q.example)
  const events=(q.events||[]).filter(e=>q.goals.some(g=>g.id===e.goal))
- const jump=(id,title,hint)=>btn('jump:'+id,'<span>'+esc(title)+'<br><small>'+esc(hint)+'</small></span><b>↓</b>','way')
- return `<h2>Give in their memory</h2><p>Choose how you’d like to help.</p>
- <div class=giveMenu>${q.goals.map((g,i)=>jump('fund-'+i,g.name,g.unit?cash(g.unit)+' per '+g.unitName:g.medical?'Hospital costs':g.legacy?'Legacy gift':'Funeral fund')).join('')}
- ${jump('playlist','♫ Song bidding','Request or back a song')}
- ${events.map((e,i)=>jump('gather-'+i,e.title,'Support a gathering')).join('')}</div>
+ return `<h2>Give in their memory</h2>
+ <div class=actions>${!preview?btn((q.example?'trial:':'give:')+q.goals[0].id,'Give directly','solid'):''}${btn('jump:playlist','♫ Song bidding','line')}${btn('jump:familyGoals','All goals & pledges','line')}</div>
+ ${spotlight(q,link,ready)}
+ <div class=spread><h2>Ways to give</h2>${!preview?btn('freshGifts','Refresh','line'):''}</div>
+ <p class=fine>Choose a gift below. Every contribution goes towards one family goal.${q.example?' Demo totals reset at midnight in Kenya.':''}</p>
+ ${gallery(q,link,ready)}
+ ${songbook(q)}
+ <h2 id=familyGoals>Family goals</h2>
  <div class=cards>${q.goals.map((g,i)=>goal(g).replace('<article>','<article id="fund-'+i+'">')).join('')}</div>
- ${events.length?'<h2>Give at a gathering</h2><div class=cards>'+events.map((e,i)=>`<article class=tint id="gather-${i}"><small>${dateLabel(e.when)}</small><h3>${esc(e.title)}</h3><p>${esc(e.venue)}<br>Supports ${esc(q.goals.find(g=>g.id===e.goal)?.name)}</p>${active?btn('eventGive:'+e.id,'Support this gathering','solid'):''}</article>`).join('')+'</div>':''}
- ${songbook(q)}${payments(q)}`
+ ${events.length?'<h2>Give at a gathering</h2><div class=cards>'+events.map(e=>`<article class=tint><small>${dateLabel(e.when)}</small><h3>${esc(e.title)}</h3><p>${esc(e.venue)}</p>${!preview?btn('eventGive:'+e.id,'Support a gathering','solid'):''}</article>`).join('')+'</div>':''}
+ ${payments(q)}`
 }
 function publicPage(){
  const q=preview?{...p,deadline:p.effective,goals:p.open?p.goals:[],tributes:p.tributes.filter(t=>['Approved','Featured'].includes(t.state))}:p
@@ -338,15 +350,30 @@ function publicPage(){
  document.title=q.name+' · Sendoff'
  tools.innerHTML=preview?btn('back','← Back to dashboard','solid'):(p.example?note:committee)+btn('share','Share ↗','solid')
  const schedule=block('Memorial service',q.service)+block('Burial',[q.burialAt&&!(preview&&p.hidden.includes('burial'))?dateLabel(q.burialAt):'',q.burial].filter(Boolean).join('\n'))+block('Order of service',q.programme)+block('Directions',q.directions)+(q.stream?`<a class="pill line" href="${esc(q.stream)}" target=_blank rel=noopener>Watch livestream ↗</a>`:'')
- const tabs=['Overview',(schedule||q.events?.length)&&'Programme',q.goals.length&&'Give',q.tributes&&'Tributes',q.updates&&'Updates']
- const tribute=t=>`<article class=memory><div class=byline><strong>${esc(t.author)}</strong>${t.state==='Featured'?'<small>Featured</small>':''}</div>${memoryText(t.text)}</article>`
+ const tabs=['Overview',q.goals.length&&'Give',(schedule||q.events?.length)&&'Programme',q.tributes&&'Tributes',q.updates&&'Updates']
+ const tribute=t=>`<article class=memory>${t.letter?'<small>Letter to Heaven</small>':''}<div class=byline><strong>${esc(t.author)}</strong>${t.state==='Featured'?'<small>Featured</small>':''}</div>${memoryText(t.text)}</article>`
  const write=preview||p.example||p.archived?'':btn('write',icon(3)+' Leave a tribute','solid')
- const about=`<div>${q.goals.slice(0,1).map(g=>goal(g)).join('')}${q.goals.length?btn('list','Contributions & pledges →','line'):''}${songbook(q)}${q.story?`<article><small>${sprig} In remembrance</small><h2>Life story</h2><p class=story>${esc(q.story)}</p></article>`:''}${q.tributes?.filter(t=>t.state==='Featured').slice(0,2).map(tribute).join('')||''}${q.updates?`<article><h3>Family updates</h3><p>${esc(q.updates)}</p></article>`:''}</div>`
+ const about=`<div>${q.goals.slice(0,1).map(g=>goal(g)).join('')}${q.goals.length?btn('list','Contributions & pledges →','line'):''}${q.story?`<article><small>${sprig} In remembrance</small><h2>Life story</h2><p class=story>${esc(q.story)}</p></article>`:''}${q.goals.length?spotlight(q,link,!preview&&(q.live||q.example)):gallery(q,link,false)}${q.goals.length?btn('Give','Explore all ways to give →','solid'):''}${songbook(q)}${q.tributes?.filter(t=>t.state==='Featured').slice(0,2).map(tribute).join('')||''}${q.updates?`<article><h3>Family updates</h3><p>${esc(q.updates)}</p></article>`:''}</div>`
  const side=`<div>${eventsView(q)}${q.goals.length>1?btn('Give','See all family goals →','line'):''}${schedule?`<article class=tint><small>Funeral programme</small>${block('Memorial service',q.service)}${block('Burial',[q.burialAt&&!(preview&&p.hidden.includes('burial'))?dateLabel(q.burialAt):'',q.burial].filter(Boolean).join('\n'))}${btn('Programme','View programme →','line')}</article>`:''}</div>`
- const body={Overview:`<section>${about}${side}</section>${payments(q)}`,Programme:`${eventsView(q)}<article><h2>Funeral programme</h2>${schedule}</article>`,Give:tab==='Give'?giveSection(q):'',Tributes:`<h2>Tributes</h2>${write}<p>Free to post · Reviewed by the family</p>${paged('tributes',q.tributes||[],tribute,20)}`,Updates:`<article><h2>Family updates</h2><p>${esc(q.updates)}</p></article>`}
+ const body={Overview:`<section>${about}${side}</section>${payments(q)}`,Programme:`${eventsView(q)}<article><h2>Funeral programme</h2>${schedule}</article>`,Give:tab==='Give'?giveSection(q):'',Tributes:`<h2>Tributes</h2>${write}${!preview?btn("letter","Write a letter","line")+btn("book","Remembrance book · PDF","line"):""}<p>Free to post · Reviewed by the family</p>${paged('tributes',q.tributes||[],tribute,20)}`,Updates:`<article><h2>Family updates</h2><p>${esc(q.updates)}</p></article>`}
  main.innerHTML=`<div class="hero ${q.theme||'lake'}">${doves}<div>${q.photo?`<img alt="${esc(q.name)}" src="${q.photo}">`:sprig}<small>In loving memory of</small><h1>${esc(q.name)}</h1><div class=dates>${esc(q.years)}</div>${esc(q.location)}<div class=actions>${q.example?btn('start','Create a memorial →','light'):''}${write}${!preview&&(q.live||q.example)?btn('bid','♫ Bid on a song','solid'):''}${q.goals.length?btn('Give',icon(2)+' Give in their memory','light'):''}</div>${q.music&&q.music!=='off'?btn('music',musicLabel()):''}</div></div>${nav(tabs,tab)}<div id=fundClock></div><div class="wrap ${q.example?'showcase':''}"><div class=flag>${preview?'Family preview · Visitor submissions disabled':q.example?'<span class=pill>Sample memorial</span>'+btn('start','Create your own memorial →','solid createFloat'):q.archived?'Archived fictional preview':q.goals.length&&!q.live?'Pledges only · Treasurer verification pending':''}</div>${body[tab]}</div>`
  main.insertAdjacentHTML('beforeend',footer(q))
  clearInterval(fundTimer);countdown(q)
+ clearInterval(viewTimer)
+ if(!preview&&q.ways)viewTimer=setInterval(()=>{
+ if(dialog.open||document.hidden||preview||p!==q)return
+ const day=new Date(Date.now()+10800000).toISOString().slice(0,10)
+ if(day!==q.ways.date||q.example||q.ways.cards.some(c=>c.id==='harambee'&&Math.abs(Date.parse(c.when+'+03:00')-Date.now())<7200000)){
+  const current=$('details.ritual[open]')?.id,scroll=window.scrollY
+  api('read',{offset:(pages.payments||0)*12}).then(data=>{
+   if(p!==q||dialog.open||preview)return
+   if(day===q.ways.date&&JSON.stringify(data.ways)===JSON.stringify(q.ways)&&data.contributionCount===q.contributionCount)return
+   p=data;demoPersonal();publicPage()
+   if(current&&document.getElementById(current))document.getElementById(current).open=true
+   window.scrollTo(0,scroll)
+  }).catch(()=>{})
+ }
+ },30000)
 }
 const fields={name:'Full name',years:'Life dates',location:'Town or county',story:'Life story',service:'Service date, time and venue',burial:'Burial venue and directions',programme:'Funeral programme',directions:'Directions',stream:'Livestream URL',updates:'Family updates'}
 const hide=k=>`<label class=check><input type=checkbox name=hidden value="${k}" ${p.hidden.includes(k)?'checked':''}> Hide ${k==='stream'?'livestream':k} from visitors</label>`
@@ -402,13 +429,13 @@ function keepsakeHtml(q){
  const shown=k=>hidden.has(k)?'':q[k]
  const field=(label,value)=>value?'<section><h2>'+label+'</h2><p>'+esc(value)+'</p></section>':''
  const photo=shown('photo')
- const portrait=typeof photo==='string'&&photo.startsWith('data:image/jpeg;base64,')&&/^[A-Za-z0-9+/=]+$/.test(photo.slice(23))?'<img alt="Memorial portrait" src="'+esc(photo)+'">':''
- const tributes=hidden.has('tributes')?[]:(q.tributes||[]).filter(t=>['Featured','Approved'].includes(t.state))
- const memories=tributes.length?'<section><h2>Tributes</h2>'+tributes.map(t=>'<article><h3>'+esc(t.author)+'</h3><p>'+esc(t.text)+'</p></article>').join('')+'</section>':''
+ const portrait=q.example&&photo==='/daniel.jpg'?'<img alt="Memorial portrait" src="/daniel.jpg">':typeof photo==='string'&&photo.startsWith('data:image/jpeg;base64,')&&/^[A-Za-z0-9+/=]+$/.test(photo.slice(23))?'<img alt="Memorial portrait" src="'+esc(photo)+'">':''
+ const tributes=hidden.has('tributes')?[]:(q.tributes||[]).filter(t=>!t.private&&['Featured','Approved'].includes(t.state))
+ const memories=tributes.length?'<section><h2>Tributes &amp; letters</h2>'+tributes.map(t=>'<article><h3>'+(t.letter?'Letter · ':'')+esc(t.author)+'</h3><p>'+esc(t.text)+'</p></article>').join('')+'</section>':''
  return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(q.name)+' · Memorial keepsake</title><style>@page{margin:16mm}body{margin:2rem auto;padding:0 1rem;max-width:46rem;color:#242d28;background:#fff;font:16px/1.55 Georgia,serif}header{text-align:center}img{display:block;max-width:min(16rem,100%);max-height:19rem;margin:0 auto 1rem}p{white-space:pre-wrap;overflow-wrap:anywhere}h2,h3{break-after:avoid}article{break-inside:avoid}@media print{body{padding:0;margin:0;max-width:none;font-size:11pt}.screen{display:none}}header{border:1px solid #ac9166;padding:9mm;color:#184f47;break-inside:avoid}header p{letter-spacing:.15em}h1{font-size:29pt;line-height:1.15;overflow-wrap:anywhere}img{border-radius:50% 50% 3mm 3mm;border:4px double #ac9166}h2{color:#184f47;border-bottom:1px solid #ac9166;padding-bottom:.4em}article{border-left:2px solid #ac9166;padding-left:1em}button{background:#184f47;color:white;border:none;border-radius:2em;padding:1em 2em}</style><div class="screen"><button type="button" id="print">Print / Save as PDF</button><p>Choose Save as PDF in your browser’s print dialog.</p></div><header>'+portrait+'<p>In loving memory of</p><h1>'+esc(q.name)+'</h1><p>'+esc(shown('years'))+'</p></header>'+field('Life story',shown('story'))+field('Memorial service',shown('service'))+field('Burial',shown('burial'))+field('Funeral programme',shown('programme'))+memories+'</html>'
 }
 function openKeepsake(){
- if(!['manager','chair'].includes(mode)||preview||p.archived)return
+ if(preview||p.archived)return
  const w=window.open('','_blank')
  if(!w){notice('Allow pop-ups to open your memorial keepsake.');return}
  w.opener=null;w.document.open();w.document.write(keepsakeHtml(p));w.document.close()
@@ -427,7 +454,7 @@ function manage(){clearInterval(fundTimer);
  <div><article class=tint><small>${p.published&&!p.life?.private?'Shared link':'Proposed address'}</small><h3>${p.published&&!p.life?.private?link:slug+'.sendoff.site'}</h3><p>Anyone with the published link can view it. Search indexing is off.</p>${p.published&&!p.life?.private?`<a target=_blank class="pill line" href="${link}">Open shared link ↗</a> ${btn('copy','Copy link')}`:btn('preview','Review draft →','line')}</article>
  <article><h3>Website Manager</h3><p>Sign in with <b>${esc(slug)}</b> and your password. Keep the password private.</p>${!p.archived?btn('keepsake','Print / Save memorial as PDF','line'):''}${btn('exit','Sign out','line')}${p.published?btn('unpublish','Unpublish'):''}</article></div></section>`
  const team=teamView()
- const fund=`<article><div class=spread><h3>Fundraising · ${available()}</h3>${btn('toggle',p.open?'Stop fundraising':'Enable fundraising','line')}</div><p>Closing fundraising keeps the memorial open.</p>${btn('editGoal','Add goal','solid')} ${p.goals.some(g=>g.medical)?'':btn('medicalGoal','＋ Medical bills','line')}</article>${deadlineControl()}${songbook(p,true)}${releasePanel()}${kitButtons()}<div class=cards>${paged('editGoals',p.goals,g=>goal(g,true),4)}</div>`
+ const fund=`<article><div class=spread><h3>Fundraising · ${available()}</h3>${btn('toggle',p.open?'Stop fundraising':'Enable fundraising','line')}</div><p>Closing fundraising keeps the memorial open.</p>${btn('editGoal','Add goal','solid')} ${p.goals.some(g=>g.medical)?'':btn('medicalGoal','＋ Medical bills','line')}</article>${managerTools(p)}${deadlineControl()}${songbook(p,true)}${releasePanel()}${kitButtons()}<div class=cards>${paged('editGoals',p.goals,g=>goal(g,true),4)}</div>`
  const memories=reviews()
  const programme=eventsView(p,true)+'<article><h3>Travel & service</h3>'+btn('edit:Programme','Edit programme','line')+btn('edit:Updates','Edit notices','line')+block('Service',p.service)+block('Burial',p.burialAt?dateLabel(p.burialAt):p.burial)+block('Programme',p.programme)+block('Directions',p.directions)+'</article>'
  const activity='<article><h3>Committee activity</h3>'+(!p.activity?.length?'No changes yet.':paged('activity',p.activity,x=>`<div class=payment><div><strong>${esc(x.action)}</strong><div class=fine>${esc(x.actor)} · ${esc(x.role)} · ${dateLabel(x.at)}</div></div></div>`))+'</article>'
@@ -601,7 +628,7 @@ function memoryText(value){
  return '<details class=moreMemory><summary><span>'+esc(start)+'… </span></summary><p>'+esc(text)+'</p></details>'
 }
 function reviews(){
- return `<div class=spread><h2>Family review</h2>${btn('refresh','Refresh tributes','line')}</div>${p.tributes.length?paged('reviews',p.tributes.slice().reverse(),t=>`<article class=memory><div class=byline><strong>${esc(t.author)}</strong><small>${esc(t.state)}</small></div>${memoryText(t.text)}<div class=reviewTools>${['Approved','Featured','Hidden'].map((s,i)=>btn(s+':'+t.id,['Approve','Feature','Hide'][i],'line')).join('')}</div></article>`,20):'<p>New tributes will appear here for approval before visitors can see them.</p>'}`
+ return `<div class=spread><h2>Family review</h2>${btn('refresh','Refresh tributes','line')}</div>${p.tributes.length?paged('reviews',p.tributes.slice().reverse(),t=>`<article class=memory><div class=byline><strong>${esc(t.author)}</strong><small>${t.private?"Private letter":t.letter?"Letter · "+esc(t.state):esc(t.state)}</small></div>${memoryText(t.text)}<div class=reviewTools>${(t.private?[]:['Approved','Featured','Hidden']).map((s,i)=>btn(s+':'+t.id,['Approve','Feature','Hide'][i],'line')).join('')}</div></article>`,20):'<p>New tributes will appear here for approval before visitors can see them.</p>'}`
 
 }
 function feeExample(){
@@ -632,7 +659,8 @@ const kits={
  friends:['100 friends challenge','friend',500,50000,'Invite 100 friends to give KSh 500 each towards funeral costs.'],
  food:['Share a meal','meal',300,30000,'Help serve lunch to family and friends after the burial.'],
  bus:['Bring the family home','seat',1000,40000,'Help cover bus fare for relatives travelling to the funeral.'],
- flowers:['Flowers of remembrance','bouquet',1500,15000,'Help the family arrange flowers for the service.']
+ flowers:['Flowers of remembrance','bouquet',1500,15000,'Help the family arrange flowers for the service.'],
+ hearse:['Hearse','',0,35000,'Help with transport to the burial.'],tents:['Tents and chairs','',0,30000,'Shelter and seating for mourners.'],programmes:['Funeral programmes','copy',50,12000,'Help print the order of service.'],coffin:['Coffin','',0,45000,'Support the family’s choice of coffin.'],mortuary:['Mortuary charges','',0,25000,'Help settle the mortuary bill.'],sound:['Public address system','',0,8000,'Sound for the service.'],grave:['Grave preparation','',0,12000,'Help prepare the burial site.']
 }
 function kitButtons(){
  return `<article class=tint><small>Ways to raise funds</small><h3>Give people a specific way to help</h3><p>Choose a starting idea and edit the amount or target before approval.</p>${Object.entries(kits).map(([k,v])=>btn('kit:'+k,`${v[0]} · ${cash(v[2])}`,'line')).join('')}</article>`
@@ -645,16 +673,26 @@ function ledger(){
  tools.innerHTML=btn('back','Dashboard')+btn('ledger','Refresh','line')
 
 
- rows=[['Status','KES','Goal','Private note','Created UTC','Recipient','Checkout','Event','Confirmed UTC','Contributor','Fee KES','Net KES','Gathering','Rate %','Provider state','Song','Artist','Dedication'],...p.ledger.map(ledgerRow)]
+ rows=[['Status','KES','Goal','Private note','Created UTC','Recipient','Checkout','Event','Confirmed UTC','Contributor','Fee KES','Net KES','Gathering','Rate %','Provider state','Song','Artist','Dedication','Activity','Choice'],...p.ledger.map(ledgerRow)]
  ledgerPanel(p.goals.reduce((n,g)=>n+g.raised,0),p.fees/100)
 }
-function ledgerRow(r){return [r.status,r.amount,p.goals.find(g=>g.id===r.goal)?.name,r.note,r.at,r.recipient,r.checkout||r.id,r.event,r.confirmed,r.publicName||r.pledger,(r.feeMinor||0)/100,r.status==='Confirmed'?(r.netMinor??r.amount*100)/100:0,r.gathering,(r.bps||0)/100,r.payment,r.song,r.artist,r.dedication]
+function ledgerRow(r){return [r.status,r.amount,p.goals.find(g=>g.id===r.goal)?.name,r.note,r.at,r.recipient,r.checkout||r.id,r.event,r.confirmed,r.publicName||r.pledger,(r.feeMinor||0)/100,r.status==='Confirmed'?(r.netMinor??r.amount*100)/100:0,r.gathering,(r.bps||0)/100,r.payment,r.song,r.artist,r.dedication,titleFor(r.way),r.label]
 
 }
 
  async function load(a=['manager','chair'].includes(mode)?'manage':'read'){
  p=await api(a,a==='ledger'?{offset:(pages.entries||0)*12,filter:ledgerFilter}:a==='read'?{offset:(pages.payments||0)*12}:{})
+ if(a==='read'){
+  demoPersonal()
+  if(!p.goals.length&&tab==='Give')tab='Overview'
+ }
  ;({manage,ledger,read:publicPage})[a]()
+ if(a==='read'&&!openedWay&&mode==='give'&&p.goals.length){
+  openedWay=true
+  const [,id,i]=location.hash.slice(1).split('/')
+  if(id==='songs'&&i)return openWay(id,p.songs.findIndex(s=>songKey(s)===i))
+  if(wayById(id))return openWay(id,i!=null&&/^\d+$/.test(i)?Number(i):undefined)
+ }
  if(a==='read'&&p.example&&!openedDemo&&['song','meal','nets'].includes(mode)){openedDemo=true;if(mode==='song')return bid();return trial(mode)}
 }
 function switchTo(name){
@@ -662,8 +700,103 @@ function switchTo(name){
  if(name==='Ledger')return load('ledger')
  return load('manage')
 }
+let demoPending,openedWay=false,viewTimer
+function songKey(s){return 's'+Array.from(s.title+'|'+s.artist).reduce((n,c)=>(Math.imul(n,31)+c.codePointAt(0))>>>0,0).toString(36)}
+function wayById(id){return p.ways?.cards.find(c=>c.id===id)}
+function openWay(id,index){
+ if(!p.goals.length)return
+ tab='Give';publicPage()
+ const details=$('#way-'+id)
+ if(details)details.open=true
+ ;(details||$('#playlist')||$('nav'))?.scrollIntoView({block:'start'})
+ if(id==='songs'&&index!=null&&p.songs[index])return bid(index)
+ if(index!=null&&wayById(id)?.choices[index])choose(id,index)
+}
+function giftPic(c){
+ return c?`<div class=giftPic style="${tone(c.id)}">${art(c,c.id==='mosaic'?esc(p.photo):'')}</div>`:''
+}
+function choose(id,i){
+ if(preview||(!p.live&&!p.example))return
+ const c=wayById(id),[label,n,,goal]=c.choices[i]
+ const g=p.goals.find(x=>x.id===(goal||c.goal))
+ const value=id==='match'&&!i?Math.min(n,c.remaining):n
+ const text=id==='match'&&!i?'Matching is limited to the prepaid amount still available at confirmation. Your gift goes to the family in full even if the match ends.':id==='match'?'This contribution pays the family now. It creates a match for future gifts.':''
+ const message=p.tributes&&['candle','garden','tree','doves','years'].includes(id)?input('message','Dedication for family review (optional)','','text','maxlength=180'):''
+ modal(titleFor(id),giftPic(c)+`<p>${label==='Give'?'':esc(label)+' · '}Supports ${esc(g.name)}</p>${text?'<p>'+text+'</p>':''}`+
+ form(p.example?'tryGoal':'give',input('goal','',g.id,'hidden')+input('way','',id,'hidden')+input('choice','',i,'hidden')+
+ (c.flex?amount('amount','Amount (KSh)',value):'<h3>'+cash(value)+'</h3>'+input('amount','',value,'hidden'))+
+ (p.example?'<p class=fine>Demo · Only the amount and chosen activity are shared. No real payment.</p>':payFields()+input('donor','Your name','','text','required maxlength=60')+'<label class=check><input type=checkbox name=hide> Hide my name</label><p class=fine>Your name and amount are public after confirmation unless you hide your name.</p>')+message,p.example?'Try M-Pesa':'Request M-Pesa prompt'))
+}
+function letter(){
+ if(preview||!p.tributes)return
+ modal('Letters to Heaven',form('sendLetter','<p>Write freely. Giving is optional.</p>'+area('text','Your letter','','required maxlength=900')+input('author','Your name','','text','required maxlength=60')+'<label class=check><input name=private type=checkbox checked> Only the family may read this</label><p class=fine>'+(p.example?'Sample letters stay in this tab only.':'The family reviews public letters before sharing.')+'</p>','Send letter · Free'))
+}
+function demoPrompt(data){
+ const n=number(data.amount)
+ if(!Number.isSafeInteger(n)||n<1||n>250000)throw Error('Enter KSh 1 to 250,000')
+ if(data.song&&(!data.song.trim()||!data.artist.trim()))throw Error('Enter the song and artist')
+ demoPending={...data,amount:n,day:p.ways.date,request:crypto.randomUUID()}
+ modal('M-Pesa · Demo',`<div class=simScreen><small>SIMULATED PROMPT</small><strong>${cash(n)}</strong><p>Pay Aster Azure Ltd for Jasper’s memorial?</p><p>${esc(data.song||p.goals.find(g=>g.id===data.goal)?.name)}</p>
+ <div class=actions>${btn('approveDemo','Approve · Demo','solid')}${btn('close','Cancel','line')}</div></div><p class=fine>No PIN or phone needed. Demo totals are shared until midnight in Kenya.</p>`)
+}
+function demoPersonal(){
+ if(!p.example)return
+ const key='jasperNotes',saved=JSON.parse(sessionStorage.getItem(key)||'{}')
+ if(saved.day!==p.ways.date){sessionStorage.removeItem(key);return}
+ if(saved.letters)p.tributes.unshift(...saved.letters.filter(t=>!t.private))
+ if(saved.songs){
+  const group=p.songs.find(s=>s.title==='Guest request')
+  for(const song of saved.songs){
+   if(group&&group.amount>=song.amount){group.amount-=song.amount;group.bids--}
+   p.songs.push(song)
+  }
+  p.songs=p.songs.filter(s=>s.amount>0).sort((a,b)=>b.amount-a.amount)
+ }
+}
+function rememberSample(entry,kind){
+ const saved=JSON.parse(sessionStorage.jasperNotes||'{}')
+ saved.day=p.ways.date
+ ;(saved[kind]??=[]).unshift(entry)
+ sessionStorage.jasperNotes=JSON.stringify(saved)
+}
+async function approveDemo(){
+ const x=demoPending
+ if(!x||!p.example)return
+ const result=await api('demoGift',{request:x.request,day:x.day,goal:x.goal,way:x.way,choice:x.choice,amount:x.amount,gathering:x.gathering,song:x.song,artist:x.artist})
+ demoPending=null
+ if(result.track===-1)rememberSample({title:x.song,artist:x.artist,bids:1,amount:x.amount,dedication:x.dedication,by:'You'},'songs')
+ if(x.message)rememberSample({author:'You · Demo',text:x.message,state:'Approved'},'letters')
+ dialog.close();pages.payments=0;await load('read')
+ const id=x.way||(x.song?'songs':'expenses')
+ if(x.song)pages.playlist=Math.max(0,Math.floor(p.songs.findIndex(s=>s.title===x.song&&s.artist===x.artist)/5))
+ openWay(id)
+ modal('Thank you',giftPic(wayById(id))+'<p>Demo · '+cash(x.amount)+' added to '+esc(p.goals.find(g=>g.id===x.goal)?.name)+'.</p>'+shareWay(p,link,id,id==='circles'?x.choice:null,id==='chain'?'I joined the 100 bob chain. Will you invite three friends?':undefined)+btn('close','See progress','solid'))
+}
+function savePortrait(){
+ const img=new Image()
+ img.onload=()=>{
+  const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1350
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle='#163e36';ctx.fillRect(0,0,1080,1350);ctx.strokeStyle='#e6c88c';ctx.lineWidth=4
+  ctx.strokeRect(32,32,1016,1286)
+  const side=Math.min(img.width,img.height)
+  ctx.drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,80,80,920,920)
+  ctx.fillStyle='#ffe0a9';ctx.textAlign='center';ctx.font='32px Georgia';ctx.fillText('IN LOVING MEMORY',540,1085)
+  ctx.font='64px Georgia';ctx.fillText(p.name,540,1180,950)
+  ctx.font='36px Georgia';ctx.fillText(p.years||'',540,1250,920)
+  const a=document.createElement('a');a.download='remembrance.png';a.href=canvas.toDataURL();a.click()
+ }
+ img.src=p.photo
+}
 async function act(a){
  const [cmd,id,extra]=a.split(':')
+ if(cmd==='freshGifts')return load('read')
+ if(cmd==='openWay')return openWay(id)
+ if(cmd==='choose')return choose(id,Number(extra))
+ if(cmd==='letter')return letter()
+ if(cmd==='book')return openKeepsake()
+ if(cmd==='portrait')return savePortrait()
+ if(cmd==='approveDemo')return approveDemo()
  if(cmd==='refer'){
   const {reward,target}=await api('referralInfo')
   return modal('Share Sendoff',form('referPhone','<p>Earn <strong>'+cash(reward)+'</strong> when a new memorial created through your link receives '+cash(target)+' in confirmed M-Pesa contributions. One reward per memorial. You can’t refer yourself as treasurer.</p>'+input('phone','Your M-Pesa number','','tel','required maxlength=25 autocomplete=tel placeholder="0712 345 678"')+'<p class=fine>Check your number. Rewards go directly to it. Enter the same number to get your link again. '+legal+'</p>','Get my link'))
@@ -854,24 +987,20 @@ async function submit(f){
  dialog.pendingControl={...b,bands,version:p.version,action:rates?'updateRates':'changeWallet'}
  return modal(rates?'Confirm new fees':'Confirm new number',(rates?rateList(bands)+'<p>This changes future treasurer payouts and fee withdrawals. Earlier payments stay the same.</p>':'<p>Send future fee withdrawals to <b>'+esc(b.phoneFirst)+'</b> ('+esc(b.phoneSecond)+')? No funds will be sent now.</p>')+btn('close','Cancel','line')+btn('applyControl',rates?'Apply fees':'Verify and save','solid'))
  }
- if(p?.example&&['trySong','tryGoal'].includes(f.id)){
- const n=number(b.amount)
- if(!Number.isSafeInteger(n)||n<1||n>250000)throw Error('Enter KSh 1 to 250,000')
- if(f.id==='trySong'){
- const title=b.song.trim(),artist=b.artist.trim()
- if(!title||!artist)throw Error('Enter both title and artist')
- let s=p.songs.find(x=>x.title.toLowerCase()===title.toLowerCase()&&x.artist.toLowerCase()===artist.toLowerCase())
- if(!s){s={title,artist,bids:0,amount:0};p.songs.push(s)}
- s.bids++;s.amount+=n;p.songTotal+=n
- if(b.dedication)Object.assign(s,{dedication:b.dedication,by:'You'})
- p.songs.sort((x,y)=>y.amount-x.amount)
- pages.playlist=Math.floor(p.songs.indexOf(s)/5)
+ if(f.id==='ways'){
+ for(const k of ['age','distance','plate','seat','km'])b[k]=Number(b[k])
+ b.match=!!b.match
+ await api('ways',b);await load('manage');return notice('Giving activities saved')
  }
- p.goals.find(g=>g.id===b.goal).raised+=n
- dialog.close();tab=f.id==='trySong'?'Overview':'Give';publicPage()
- $(f.id==='trySong'?'#playlist':'.cards')?.scrollIntoView()
- return notice('Demo · '+cash(n)+' added')
+ if(f.id==='sendLetter'){
+ if(p.example){
+  rememberSample({letter:true,text:b.text,author:b.author,state:'Approved',private:!!b.private},'letters')
+ }else await api('tribute',{letter:true,private:!!b.private,text:b.text,author:b.author})
+ dialog.close();await load('read')
+ return modal(p.example?'Sample letter saved':'Thank you for writing','<p>'+(p.example?'Saved in this tab only.':b.private?'Only the family can read your letter.':'The family will review your letter.')+'</p>'+btn('close','Done','line')+(wayById('letters')&&(p.live||p.example)?btn('openWay:letters','Give in their memory','solid'):''))
  }
+ if(b.way)b.choice=Number(b.choice)
+ if(p?.example&&['trySong','tryGoal'].includes(f.id))return demoPrompt(b)
  if(f.id==='fallback'){
  const r=await api(f.operation,{...f.snapshot,phoneFirst:b.phoneFirst,phoneSecond:b.phoneSecond,riskAccepted:!!b.risk})
  dialog.close();await reloadPlatform();notice(r.status||'Number confirmed');return
