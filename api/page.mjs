@@ -274,11 +274,12 @@ export async function rewardQueue(rid){
   await sendWalletPayment(t,request,access,env)
  }
 }
+const signedOwner=Symbol('signedOwner')
 async function ownerRequest(a,key,b){
- check(typeof key==='string'&&key.length>=32)
+ check(key===signedOwner||typeof key==='string'&&key.length>=32)
  const {payload,revision}=await policy()
  const staff=payload.staff??=[]
- const role=hash(key)===(process.env.SENDOFF_KEY?hosted:local)?'Owner':staff.find(m=>m.digest===hash(key))?.role
+ const role=key===signedOwner||hash(key)===(process.env.SENDOFF_KEY?hosted:local)?'Owner':staff.find(m=>m.digest===hash(key))?.role
  check(role)
  if(a==='setReferrals'){
   check(role==='Owner'&&revision===b.revision)
@@ -409,7 +410,7 @@ function demo(){
  return p
 }
 
-const isOwner=k=>typeof k==='string'&&k.length>=32&&hash(k)===(process.env.SENDOFF_KEY?hosted:local)
+const isOwner=k=>k===signedOwner||typeof k==='string'&&k.length>=32&&hash(k)===(process.env.SENDOFF_KEY?hosted:local)
 const enabled=p=>configured()&&p.production&&p.approved===p.recipient&&!!p.recipient
 const nonce=()=>hash(id()+id())
 const phoneNumber=x=>str(x,25,true).replace(/[\s()-]/g,'').replace(/^(\+254|0)/,'254')
@@ -763,7 +764,16 @@ export default async function handler(req,res){
  }
  check(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json'))
  if(req.query?.kind)return res.json(await callback(req.query,req.body))
- const {action:a,slug:requested,key,...b}=req.body
+ const {action:a,slug:requested,key:provided,...b}=req.body
+ let key=provided
+ const office=['setReferrals','owner','setPlans','changeWallet','updateRates','setFee','staffAdd','staffRemove','withdrawFees','refreshSettlement','refreshPayouts','checkTariffs','providerCheck','approveAccount','pauseAccount','manualOnly','payout','retryCheck']
+ if(a==='ownerAuth'||process.env.SENDOFF_KEY&&office.includes(a)&&(isOwner(key)||!key&&req.headers.cookie?.includes('__Host-sendoff-owner='))){
+  const {security}=await import('../owner-security.mjs')
+  const result=await security(req,res,financeDb,isOwner(key),a)
+  if(a==='ownerAuth')return res.json(result)
+  key=signedOwner
+ }
+ delete b.authCode
  if(a==='setReferrals')return res.json(await ownerRequest(a,key,b))
  if(a==='referralInfo')return res.json({...referralTerms((await policy()).payload),valid:!!await lookupCode(b.code)})
  if(a==='registerReferral'){

@@ -39,7 +39,11 @@ if(ownerRoute&&['owner','staff'].includes(mode)&&rawKey){sessionStorage.sendoffO
 const key=ownerRoute?sessionStorage.sendoffOwner:rawKey
 let p,tab='Overview',timeout,photo
 function notice(t){$('#notice').textContent=t;clearTimeout(timeout);timeout=setTimeout(()=>$('#notice').textContent='',4500)}
+let access
 async function api(action,data={}){
+ if(ownerRoute&&access&&p?.role==='Owner'&&['withdrawFees','changeWallet','payout','approveAccount','staffAdd'].includes(action)){
+  data={...data,authCode:await access.confirmOwner()}
+ }
  const r=await fetch('/api/page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,...data,key,action})})
  const x=await r.json()
  if(r.status===409&&x.reviewQuote&&['give','fulfil'].includes(action)){
@@ -574,7 +578,7 @@ function ownerView(){
  const {metrics:m,records,total}=p.metrics?p:previewReport()
  const items=p.metrics?p.register:records
  document.title='Sendoff · '+office
- tools.innerHTML=btn('refreshOffice','Refresh','line')+btn('logout','Sign out')
+ tools.innerHTML=(owner&&access?'<button data-security=security>Security</button>':'')+btn('refreshOffice','Refresh','line')+btn('logout','Sign out')
  const stats=numbers([['Memorials',m.memorials,'office:Memorials'],['Published',m.published,'office:Memorials'],['Raising funds',m.raising,'office:Memorials'],['Unsettled payouts',m.held,'office:Payouts']])
  const summary=admin?'':`<div class=earnings><div><small>${p.metrics?'M-Pesa · All time':'Read-only snapshot'}</small><h2>Platform fees earned</h2><strong>${kes(m.fees)}</strong>${owner?btn('office:Withdrawals','Withdrawals →','light'):''}</div><div><div>Contributions (${m.collected}) <b>${kes(m.gross)}</b></div><div>Treasurer payouts (${m.payouts}) <b>${kes(m.sent)}</b></div><div>M-Pesa payout costs <b>${kes(m.cost)}</b></div><div>Awaiting settlement <b>${kes(m.gross-m.fees-m.sent-m.cost)}</b></div></div></div>`+numbers([['Today',p.metrics?kes(m.today):'—','office:Contributions'],['Pledges',p.metrics?kes(m.pledged):'—','office:Contributions'],['Platform fee',percent(bps),'office:Fees'],owner?['Fees available',kes(m.fees-m.reserved),'office:Withdrawals']:['Paid payouts',m.payouts,'office:Payouts']])+graph(m)
  const alert=owner&&p.metrics&&(!p.tariffs||p.tariffs.audit?.exceptions||p.tariffs.audit?.error||Date.now()-Date.parse(p.tariffs.at)>36*3600000||p.tariffs.states.some(s=>s!=='Unchanged'&&s!=='First observation'))?btn('office:Fees','Tariff check needs attention →','line'):''
@@ -892,7 +896,7 @@ async function act(a){
  dialog.close()
  return ownerRoute?reloadPlatform():load()
  }
- if(cmd==='logout'){sessionStorage.removeItem('sendoffOwner');location.replace('/');return}
+ if(cmd==='logout'){if(access)await access.logout();sessionStorage.removeItem('sendoffOwner');location.replace('/');return}
  if(cmd==='page'){
  pages[id]+=Number(a.split(':')[2])
  if(location.pathname==='/owner')ownerView()
@@ -1076,7 +1080,17 @@ async function run(fn,button){
 document.onclick=e=>{if(e.target.closest("dialog a"))dialog.close();const b=e.target.closest('[data-a]');if(b?.dataset.a==='dropRate')return b.closest('.rateRow').remove();if(b)run(()=>act(b.dataset.a),b)}
 document.onsubmit=e=>{e.preventDefault();run(()=>submit(e.target),e.submitter)}
 
-if(ownerRoute){api('owner').then(data=>{p=data;ownerView()}).catch(()=>main.innerHTML='<div class=wrap><h2>Page unavailable</h2></div>')}
+if(ownerRoute){
+ if(location.hostname==='sendoff.site')location.replace('https://www.sendoff.site/owner')
+ else (async()=>{
+  if(location.hostname==='www.sendoff.site'){
+   access=await import('/owner-login.mjs')
+   access.init()
+  }
+  try{p=await api('owner');ownerView()}
+  catch{if(access)access.signIn();else main.innerHTML='<div class=wrap><h2>Page unavailable</h2></div>'}
+ })()
+}
 else if(location.pathname==='/'&&!label){home();if(mode==='create')setup();window.onhashchange=()=>{if(dialog.open)dialog.close()}}
 else {window.onhashchange=()=>location.reload();load().catch(e=>{if(mode==='manager')account();main.innerHTML='<div class=wrap><h2>This memorial isn’t available yet.</h2><p>'+esc(e.message)+'</p><a href="/">Return to Sendoff</a></div>'})}
 

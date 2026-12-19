@@ -11,5 +11,6 @@ supabase/.temp/
 private/
 
 /public/analytics.mjs
+/public/passkeys.js
 /*.png
 walkthrough.html

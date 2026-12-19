@@ -59,3 +59,15 @@ progress::-moz-progress-bar{background:var(--ink)}
  .rituals .ritual summary{min-height:103px;gap:10px}.caption strong{font-size:20px}
 }
 @media(prefers-reduced-motion:reduce){.flicker,.soar,.giftPic .soar{animation:none}}
+
+.lockbox{display:block;max-width:480px;margin:clamp(20px,7vh,80px) auto;padding:0 16px}
+.lockbox article{padding:clamp(20px,5vw,34px);border-top:4px solid #b98841;background:linear-gradient(165deg,#fcf1db,#fff 30%)}
+.lockbox h1{font:normal 36px/1.08 Georgia,serif;letter-spacing:-.03em;margin:.5em 0;color:#163d36}
+.lockbox img{display:block;margin:auto;max-width:100%}
+.lockbox label,.lockbox button{display:block;width:100%;margin:12px 0}
+.lockbox code{overflow-wrap:anywhere;user-select:all}
+.lockbox pre{font-size:14px;line-height:1.65;white-space:pre-wrap;text-align:center;color:#154e42}
+.lockbox form{margin-top:16px}
+.lockbox input{font-size:16px}
+
+.lockbox article button.line[data-security]{color:#16463b;background:#fff;border-color:#749587}

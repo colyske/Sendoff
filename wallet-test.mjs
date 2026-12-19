@@ -18,7 +18,20 @@ const owner=randomUUID(),admin=randomUUID(),digest=x=>createHash('sha256').updat
 Object.assign(process.env,{SENDOFF_KEY:'fixture',SENDOFF_OWNER_DIGEST:digest(owner),VERCEL_ENV:'production',DARAJA_CONSUMER_KEY:'fake',DARAJA_CONSUMER_SECRET:'fake',DARAJA_B2C_SECURITY_CREDENTIAL:'A'.repeat(344),DARAJA_SHORTCODE:'123456',DARAJA_PASSKEY:'example',DARAJA_B2C_INITIATOR_NAME:'dummy'})
 let entry,callback,sends=0,settlements=0
 let claimed=false
+import {TOTP,Secret} from 'otpauth'
+import {security} from './owner-security.mjs'
+process.env.SENDOFF_AUTH_SECRET=digest(randomUUID())
+let clock=Date.now(),state={sealed:'',revision:0},cookie=''
+Date.now=()=>clock
+const authHeaders={host:'www.sendoff.site',origin:'https://www.sendoff.site'}
+const store=async(path,body)=>{if(body)state=body;return [state]}
+const auth=body=>security({body,headers:authHeaders},{setHeader(k,v){cookie=v.split(';')[0]}},store,true,'ownerAuth')
+const {secret,email}=await auth({operation:'begin'})
+const fresh=()=>new TOTP({secret:Secret.fromBase32(secret)}).generate({timestamp:clock+=30000})
+await auth({operation:'enroll',password:owner,authCode:fresh()})
+await auth({operation:'login',email,password:owner,authCode:fresh()})
 global.fetch=async(url,options)=>{
+ if(url.includes('sendoff_owner_security'))return Response.json(await store(url,options.body&&JSON.parse(options.body)))
  const body=options.body&&JSON.parse(options.body)
  if(url.includes('sendoff_register_referrer'))return Response.json(body.phone==='254700000123'?'A7B2':null)
  if(url.includes('sendoff_rewards?'))return Response.json([{id:'fixture'}])
@@ -55,7 +68,9 @@ global.fetch=async(url,options)=>{
 const {default:handler}=await import('./api/page.mjs')
 async function call(body,expected,query={}){
  let status=200,out
- await handler({body,method:'POST',headers:{'content-type':'application/json'},query},{setHeader(){},status(n){status=n;return this},json(o){out=o}})
+ const signed=body.key===owner
+ if(signed)body={...body,key:undefined,authCode:fresh()}
+ await handler({body,method:'POST',headers:{...authHeaders,cookie:signed?cookie:'','content-type':'application/json'},query},{setHeader(){},status(n){status=n;return this},json(o){out=o}})
  assert.equal(status,expected,JSON.stringify(out))
  return out
 }
