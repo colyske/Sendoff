@@ -5,8 +5,8 @@ const auth=async(operation,data={})=>{
  return x
 }
 const email='<label>Email<input type=email name=email required autocomplete=username></label>'
-const password=fresh=>`<label>${fresh?'New password':'Password'}<input name=password type=password required minlength=14 maxlength=128 autocomplete="${fresh?'new':'current'}-password"></label>${fresh?'<small>Use at least 14 characters.</small>':''}`
-const code=(backup=false)=>`<label>${backup?'Authenticator or backup code':'Six-digit authenticator code'}<input name=authCode autocomplete=one-time-code ${backup?'maxlength=28':'inputmode=numeric pattern="[0-9]{6}" maxlength=6'} required></label>`
+const password=fresh=>`<label>${fresh?'New password':'Password'}<input name=password type=password required minlength=${fresh?15:14} maxlength=128 autocomplete="${fresh?'new':'current'}-password"></label>${fresh?'<small>Use at least 15 characters.</small><label>Repeat password<input type=password name=repeat autocomplete=new-password required></label>':''}`
+const confirmField='<label>Owner password<input name=ownerPassword type=password autocomplete=current-password required maxlength=128></label>'
 const button=(id,t)=>`<button type=button class=line data-security="${id}">${t}</button>`
 const form=(op,body,label)=>`<form data-security="${op}">${body}<button class=solid>${label}</button></form>`
 function screen(title,body){
@@ -18,24 +18,30 @@ function screen(title,body){
 const back=button('loginPage','Back to sign in')
 const home=()=>location.replace('/owner')
 export function signIn(){
- screen('Welcome back',form('login',email+password(false)+code(true),'Sign in')+button('passkey','Sign in with a passkey')+button('forgot','Forgot password?')+button('lost','Replace a lost authenticator'))
+ screen('Welcome back',form('login',email+password(false),'Sign in')+button('passkey','Sign in with a passkey')+button('forgot','Forgot password or lost your passkey?'))
 }
-function setup(x,replace=false){
- screen('Connect your authenticator',`<p>${x.email}</p><p>Scan this QR code in Google Authenticator or another authenticator app. On the same phone, copy the setup key instead.</p><img width="215" src="${x.qr}" alt="Authenticator setup QR"><details><summary>Show setup key</summary><code>${x.secret}</code></details>`+
- form(replace?'replaceFinish':'enroll',(replace?'':'<input type=hidden name=email autocomplete=username value="'+x.email+'">'+password(true))+code(),'Verify and get backup codes')+back)
+function setup(x){
+ screen('Create your password',`<p>${x.email}</p><p>Use this email and password on any device. You can add a passkey later.</p>`+
+ form('enroll','<input type=hidden autocomplete=username name=email value="'+x.email+'">'+password(true),'Save and get backup codes')+button('dashboard','Back to dashboard'))
 }
 function showCodes(codes){
  sessionStorage.removeItem('sendoffOwner')
  screen('Save your backup codes',`<p>Keep these somewhere private away from your phone. Each works once. This is the only time they are shown.</p>
- <pre>${codes.join('\n')}</pre><p>To sign in, wait for a fresh authenticator code. Your first successful sign-in retires the private link.</p>`+button('loginPage','I saved my codes · Sign in'))
+ <pre>${codes.join('\n')}</pre><p>Your first successful sign-in retires the private link.</p>`+button('loginPage','I saved my codes · Sign in'))
 }
 async function settings(){
  const s=await auth('status')
- if(s.setup&&!s.session)return screen('Set up secure sign-in','<p>Use your email and password on any device. Have an authenticator app ready. You’ll receive ten backup codes.</p>'+button('begin','Start setup')+button('dashboard','Back to dashboard'))
+ if(s.setup&&!s.session)return screen('Set up secure sign-in','<p>Use your email and password on any device. You’ll receive ten backup codes.</p>'+button('begin','Start setup')+button('dashboard','Back to dashboard'))
  if(!s.session)return signIn()
- screen('Account security',`<p>${s.remaining} backup codes left · ${s.passkeys} ${s.passkeys===1?'passkey':'passkeys'}</p><p>Use a fresh authenticator code for each change.</p>`+
- form('register',code(),'Add a passkey')+'<p>Use your device’s fingerprint, face recognition or screen lock.</p>'+
- form('codes',code(),'Replace all backup codes')+form('revoke',code(),'Sign out other devices and remove all passkeys')+button('dashboard','Back to dashboard'))
+ screen('Account security',`<p>${s.remaining} backup codes left · ${s.passkeys} ${s.passkeys===1?'passkey':'passkeys'}</p><p>Confirm changes with your password. Once you add a passkey, you’ll also need it for security changes, withdrawals and changing your M-Pesa number. Keep your backup codes safe.</p>`+
+ form('register',confirmField,'Add a passkey')+'<p>Use your fingerprint, face recognition or device screen lock.</p>'+
+ form('codes',confirmField,'Replace all backup codes')+form('revoke',confirmField,'Sign out other devices and remove all passkeys')+button('dashboard','Back to dashboard'))
+}
+async function proof(purpose){
+ const {options}=await auth('stepStart',{purpose})
+ if(!options)return {}
+ const lib=await passkeys()
+ return {ownerProof:await lib.startAuthentication({optionsJSON:options})}
 }
 async function passkeys(){
  if(!window.PublicKeyCredential)throw Error('Passkeys are unavailable in this browser.')
@@ -49,9 +55,12 @@ async function handle(op,data){
  if(op==='dashboard')return home()
  if(op==='security')return settings()
  if(op==='begin')return setup(await auth('begin'))
- if(op==='forgot')return screen('Reset password',form('reset',email+password(true)+'<label>Unused backup code<input name=backup required></label>'+code(),'Reset and sign out other devices')+'<p>This removes existing passkeys.</p>'+back)
- if(op==='lost')return screen('Replace authenticator','<p>Use one backup code. After verification, all devices and passkeys will be signed out.</p>'+form('replace',email+password(false)+'<label>Unused backup code<input name=authCode required></label>','Connect new authenticator')+back)
- if(op==='replace')return setup(await auth(op,data),true)
+ if(op==='forgot')return screen('Reset password',form('reset',email+'<label>Unused backup code<input name=backup required autocomplete=off maxlength=32></label>'+password(true),'Reset password')+'<p>This uses one backup code, signs out other devices and removes all passkeys.</p>'+back)
+ if(['enroll','reset'].includes(op)){
+  if(data.password!==data.repeat)throw Error('Passwords do not match.')
+  delete data.repeat
+ }
+ if(['register','codes','revoke'].includes(op))Object.assign(data,await proof(op))
  if(op==='register'||op==='passkey'){
   const lib=await passkeys(),register=op==='register'
   const optionsJSON=await auth(register?'register':'passkeyStart',data)
@@ -89,14 +98,15 @@ export function init(){
  },true)
 }
 export const logout=()=>auth('logout')
-export function confirmOwner(){
- return new Promise((resolve,reject)=>{
+export async function confirmOwner(purpose){
+ const ownerPassword=await new Promise((resolve,reject)=>{
   const d=document.createElement('dialog')
-  d.innerHTML='<h2>Confirm it’s you</h2><p>Enter a fresh code from your authenticator.</p><form>'+code()+'<button class=solid>Confirm</button><button type=button>Cancel</button></form>'
+  d.innerHTML='<h2>Confirm it’s you</h2><form>'+confirmField+'<button class=solid>Confirm</button><button type=button>Cancel</button></form>'
   document.body.append(d)
   d.querySelector('[type=button]').onclick=()=>d.close()
   d.onsubmit=e=>{e.preventDefault();e.stopPropagation();resolve(d.querySelector('input').value);d.close()}
   d.onclose=()=>{d.remove();reject(Error('Cancelled.'))}
   d.showModal()
  })
+ return {ownerPassword,...await proof(purpose)}
 }

@@ -773,7 +773,7 @@ export default async function handler(req,res){
   if(a==='ownerAuth')return res.json(result)
   key=signedOwner
  }
- delete b.authCode
+ delete b.ownerPassword;delete b.ownerProof;delete b.authCode
  if(a==='setReferrals')return res.json(await ownerRequest(a,key,b))
  if(a==='referralInfo')return res.json({...referralTerms((await policy()).payload),valid:!!await lookupCode(b.code)})
  if(a==='registerReferral'){

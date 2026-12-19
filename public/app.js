@@ -42,7 +42,7 @@ function notice(t){$('#notice').textContent=t;clearTimeout(timeout);timeout=setT
 let access
 async function api(action,data={}){
  if(ownerRoute&&access&&p?.role==='Owner'&&['withdrawFees','changeWallet','payout','approveAccount','staffAdd'].includes(action)){
-  data={...data,authCode:await access.confirmOwner()}
+  data={...data,...await access.confirmOwner(action)}
  }
  const r=await fetch('/api/page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug,...data,key,action})})
  const x=await r.json()

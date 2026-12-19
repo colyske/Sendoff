@@ -1,7 +1,5 @@
 import {randomBytes,createHash,createCipheriv,createDecipheriv,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
-import {TOTP,Secret} from 'otpauth'
-import QRCode from 'qrcode'
 import {generateRegistrationOptions,verifyRegistrationResponse,generateAuthenticationOptions,verifyAuthenticationResponse} from '@simplewebauthn/server'
 const email='info.asterazure@gmail.com',rpID='www.sendoff.site',origin='https://'+rpID
 const cookie='__Host-sendoff-owner',random=()=>randomBytes(32).toString('hex')
@@ -18,16 +16,6 @@ function open(value,key){
  const buf=Buffer.from(value,'base64'),d=createDecipheriv('aes-256-gcm',key,buf.subarray(0,12))
  d.setAuthTag(buf.subarray(12,28))
  return JSON.parse(Buffer.concat([d.update(buf.subarray(28)),d.final()]).toString())
-}
-const otp=secret=>new TOTP({issuer:'Sendoff',label:email,secret:Secret.fromBase32(secret)})
-function totp(s,code){
- if(!/^\d{6}$/.test(code))return false
- const timestamp=Date.now(),delta=otp(s.secret).validate({token:code,timestamp,window:1})
- if(delta===null)return false
- const tick=Math.floor(timestamp/30000)+delta
- if(tick<=(s.tick||0))return false
- s.tick=tick
- return true
 }
 function backup(s,code){
  const i=s.codes.indexOf(digest(code.replace(/[ -]/g,'').toLowerCase()))
@@ -59,11 +47,15 @@ export async function security(req,res,db,legacy,action){
  const current=s.sessions.find(t=>t.hash===digest(token||''))
  const set=value=>res.setHeader('Set-Cookie',cookie+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+(value?43200:0))
  const text=x=>typeof x==='string'?x.trim():''
- const code=text(b.authCode)
+ // Discard material from unfinished or previous authenticator setup on the next save.
+ delete s.pending;delete s.secret;delete s.tick;delete s.recovery
+ const password=typeof b.password==='string'?b.password:''
+ const passwordValid=()=>requireOk(password.length>=15&&password.length<=128,'Use 15 to 128 characters.',400)
+ const matches=async pw=>!!s.password&&typeof pw==='string'&&pw.length>=14&&pw.length<=128&&timingSafeEqual(await derive(pw,s.salt),Buffer.from(s.password,'hex'))
  const fail=async()=>{
   s.failures=(s.failures||[]).filter(t=>now-t<600000)
   s.failures.push(now);await save()
-  requireOk(false,'Check your details or wait for a fresh code.',401)
+  requireOk(false,'Check your email, password or backup code.',401)
  }
  const limited=()=>requireOk((s.failures||[]).filter(t=>now-t<600000).length<8,'Too many attempts. Try again in ten minutes.',429)
  const login=async()=>{
@@ -77,64 +69,59 @@ export async function security(req,res,db,legacy,action){
   if(current){s.sessions=s.sessions.filter(t=>t!==current);await save()}
   set('');return {}
  }
+ const verifyKey=async(response,challenge)=>{
+  const entry=s.keys.find(k=>k.id===response?.id)
+  requireOk(entry&&challenge,'Use a registered passkey.')
+  const result=await verifyAuthenticationResponse({response,expectedChallenge:challenge,expectedOrigin:origin,expectedRPID:rpID,requireUserVerification:true,credential:{...entry,publicKey:Buffer.from(entry.publicKey,'base64url')}}).catch(()=>null)
+  requireOk(result?.verified,'Passkey verification failed.')
+  entry.counter=result.authenticationInfo.newCounter
+ }
+ const protect=async purpose=>{
+  limited()
+  if(!await matches(b.ownerPassword)){await fail();return}
+  if(s.keys.length){
+   const step=current.step
+   requireOk(step?.until>now&&step.purpose===purpose,'Confirm this action with your passkey.')
+   await verifyKey(b.ownerProof,step.challenge)
+   delete current.step
+  }
+  s.failures=[]
+ }
+ if(op==='stepStart'){
+  requireOk(current&&(elevated.has(b.purpose)||['register','codes','revoke'].includes(b.purpose)))
+  if(!s.keys.length)return {}
+  const options=await generateAuthenticationOptions({rpID,userVerification:'required',allowCredentials:s.keys.map(({id})=>({id}))})
+  current.step={purpose:b.purpose,challenge:options.challenge,until:now+120000}
+  await save();return {options}
+ }
  if(op==='authorize'){
   if(legacy&&!s.active&&(!s.password&&!elevated.has(action)||action==='owner'))return true
   requireOk(current,'Sign in with your password or passkey.')
-  if(elevated.has(action)){
-   limited()
-   if(!totp(s,code))return fail()
-   s.failures=[];await save()
-  }
+  if(elevated.has(action)){await protect(action);await save()}
   return true
  }
  if(op==='status')return {setup:legacy&&!s.password,session:!!current,remaining:current?s.codes.length:undefined,passkeys:current?s.keys.length:undefined}
- const password=typeof b.password==='string'?b.password:''
- const passwordValid=()=>requireOk(password.length>=14&&password.length<=128,'Use 14 to 128 characters.',400)
- const identity=text(b.email).toLowerCase()===email
  if(op==='begin'){
   requireOk(legacy&&!s.password)
-  const secret=new Secret({size:20}).base32
-  s.pending={secret,expires:now+600000}
-  const qr=await QRCode.toDataURL(otp(secret).toString(),{width:240})
-  await save();return {secret,qr,email}
+  return {email}
  }
  if(op==='enroll'){
-  requireOk(legacy&&!s.password&&s.pending?.expires>now,'Restart setup from the private link.')
-  passwordValid();limited()
-  if(!totp(s.pending,code))return fail()
-  s.secret=s.pending.secret;s.tick=s.pending.tick;delete s.pending
+  requireOk(legacy&&!s.password,'Restart setup from the private link.')
+  passwordValid()
   s.salt=random();s.password=(await derive(password,s.salt)).toString('hex')
   const codes=issue(s)
   await save();return {codes}
  }
- if(op==='login'||op==='reset'||op==='replace'){
+ if(op==='login'||op==='reset'){
   limited()
-  if(!identity||!s.password||password.length>128)return fail()
+  if(text(b.email).toLowerCase()!==email||!s.password)return fail()
   if(op==='reset'){
    passwordValid()
-   if(!totp(s,code)||!backup(s,text(b.backup)))return fail()
+   if(!backup(s,text(b.backup)))return fail()
    s.salt=random();s.password=(await derive(password,s.salt)).toString('hex')
-   s.sessions=[];s.keys=[];delete s.recovery
-  }else{
-   const valid=timingSafeEqual(await derive(password,s.salt),Buffer.from(s.password,'hex'))
-   if(!valid)return fail()
-   if(op==='replace'){
-    if(!backup(s,code))return fail()
-    const secret=new Secret({size:20}).base32,recovery=random()
-    s.recovery={secret,hash:digest(recovery),expires:now+600000}
-    const qr=await QRCode.toDataURL(otp(secret).toString(),{width:240})
-    await save();set(recovery);return {qr,secret,email}
-   }
-   if(!totp(s,code)&&!backup(s,code))return fail()
-  }
+   s.sessions=[];s.keys=[];s.challenges=[]
+  }else if(!await matches(password))return fail()
   return login()
- }
- if(op==='replaceFinish'){
-  limited()
-  requireOk(s.recovery?.expires>now&&s.recovery.hash===digest(token||''))
-  if(!totp(s.recovery,code))return fail()
-  s.secret=s.recovery.secret;s.tick=s.recovery.tick;s.sessions=[];s.keys=[]
-  delete s.recovery;const codes=issue(s);await save();set('');return {codes}
  }
  if(op==='passkeyStart'){
   requireOk(s.keys.length)
@@ -143,12 +130,9 @@ export async function security(req,res,db,legacy,action){
   await save();return options
  }
  if(op==='passkeyFinish'){
-  const entry=s.keys.find(k=>k.id===b.response?.id)
   const challenge=s.challenges?.find(c=>c.value===b.challenge&&c.until>now)
-  requireOk(entry&&challenge)
-  const result=await verifyAuthenticationResponse({response:b.response,expectedChallenge:challenge.value,expectedOrigin:origin,expectedRPID:rpID,requireUserVerification:true,credential:{...entry,publicKey:Buffer.from(entry.publicKey,'base64url')}}).catch(()=>null)
-  requireOk(result?.verified)
-  entry.counter=result.authenticationInfo.newCounter
+  requireOk(challenge)
+  await verifyKey(b.response,challenge.value)
   s.challenges=s.challenges.filter(c=>c!==challenge)
   return login()
  }
@@ -162,9 +146,8 @@ export async function security(req,res,db,legacy,action){
   s.keys.push({id,publicKey:Buffer.from(publicKey).toString('base64url'),counter})
   delete current.challenge;delete current.untilKey;await save();return {}
  }
- requireOk(['register','revoke','codes'].includes(op));limited()
- if(!totp(s,code))return fail()
- s.failures=[]
+ requireOk(['register','revoke','codes'].includes(op))
+ await protect(op)
  if(op==='register'){
   requireOk(s.keys.length<10,'Remove existing passkeys first.')
   const options=await generateRegistrationOptions({rpID,rpName:'Sendoff',userName:email,userID:Buffer.from(digest(email),'hex'),attestationType:'none',authenticatorSelection:{residentKey:'required',userVerification:'required'},excludeCredentials:s.keys.map(k=>({id:k.id}))})
